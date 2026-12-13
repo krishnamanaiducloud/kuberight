@@ -1,0 +1,16 @@
+import { lazy } from 'react'
+
+export const Approvals = lazy(() => import('./Approvals').then(({ Approvals }) => ({ default: Approvals })))
+export const Correlation = lazy(() => import('./Correlation').then(({ Correlation }) => ({ default: Correlation })))
+export const Efficiency = lazy(() => import('./Efficiency').then(({ Efficiency }) => ({ default: Efficiency })))
+export const Fleet = lazy(() => import('./Fleet').then(({ Fleet }) => ({ default: Fleet })))
+export const Forecasting = lazy(() => import('./Forecasting').then(({ Forecasting }) => ({ default: Forecasting })))
+export const Hotspots = lazy(() => import('./Hotspots').then(({ Hotspots }) => ({ default: Hotspots })))
+export const Integrations = lazy(() => import('./Integrations').then(({ Integrations }) => ({ default: Integrations })))
+export const Overview = lazy(() => import('./Overview').then(({ Overview }) => ({ default: Overview })))
+export const Policies = lazy(() => import('./Policies').then(({ Policies }) => ({ default: Policies })))
+export const Recommendations = lazy(() => import('./Recommendations').then(({ Recommendations }) => ({ default: Recommendations })))
+export const Savings = lazy(() => import('./Savings').then(({ Savings }) => ({ default: Savings })))
+export const Utilization = lazy(() => import('./Utilization').then(({ Utilization }) => ({ default: Utilization })))
+export const WorkloadDetail = lazy(() => import('./WorkloadDetail').then(({ WorkloadDetail }) => ({ default: WorkloadDetail })))
+export const Workloads = lazy(() => import('./Workloads').then(({ Workloads }) => ({ default: Workloads })))

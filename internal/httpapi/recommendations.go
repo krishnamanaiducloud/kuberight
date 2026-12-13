@@ -882,9 +882,20 @@ func timePointer(value time.Time) *time.Time {
 
 func observationStart(history usage.History, window usage.Window) *time.Time {
 	start := window.End.Add(-window.Duration)
+	lastIntervalStart := window.End.Add(-window.Step)
 	for _, series := range []usage.Series{history.CPU, history.Memory} {
-		if len(series.Points) > 0 && series.Points[0].Timestamp.After(start) {
-			start = series.Points[0].Timestamp
+		if len(series.Points) == 0 {
+			continue
+		}
+		// Prometheus can return a sample evaluated exactly at the query end.
+		// Treat it as the end of the final step interval so sparse history still
+		// reaches the optimizer's data-quality hold instead of invalid provenance.
+		sampleStart := series.Points[0].Timestamp
+		if sampleStart.After(lastIntervalStart) {
+			sampleStart = lastIntervalStart
+		}
+		if sampleStart.After(start) {
+			start = sampleStart
 		}
 	}
 	return timePointer(start)

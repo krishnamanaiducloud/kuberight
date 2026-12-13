@@ -1,12 +1,19 @@
 # Release status
 
-- Candidate: `0.1.0-rc.8`, published from a local build (below); read-only, one application Deployment, built-in forecasting, no sign-in (like Goldilocks)
-- Status: release candidate; see [production readiness](PRODUCTION-READINESS.md) (87/100)
-- Previous releases: `0.1.0-rc.7` and `0.1.0-rc.6` (local builds, below) and `v0.1.0-rc.4` (release workflow, 2026-11-19)
+## Current held source candidate (2026-12-13)
 
-## Published `0.1.0-rc.8` images (2026-11-20)
+- Candidate: `0.1.0-rc.12`. The chart `version`/`appVersion` and private dashboard package/lockfile versions now match the release candidate.
+- Status: HELD. This working tree has not passed hosted CI; no `rc.12` image, signed release, or packaged chart has been published.
+- Docker Hub currently lists `0.1.0-rc.11` and `0.1.0-rc.11-debug` as the latest production/debug tags. Their digests are `sha256:5fa339def0c5bbd15171e06898e703a2016ed62c8cc3125e8dba4a8fe81d5ede` and `sha256:b2c678422be1e0fafb6252b0f28fd1e09c61fcf83040ca1784d9efb612514a6b`, respectively. [Docker Hub tags](https://hub.docker.com/r/mohankrishna999/kuberight/tags)
+- The GitHub tags endpoint currently lists source tags only through `v0.1.0-rc.5`, and the Releases endpoint is empty. [GitHub tags](https://github.com/krishnamanaiducloud/kuberight/tags) · [GitHub releases](https://github.com/krishnamanaiducloud/kuberight/releases)
+- The release workflow rejects a tag unless it matches both chart version fields. The source chart was `0.1.0-rc.8`; it now targets the already-held `0.1.0-rc.12` source candidate. No chart package history is available in GitHub Releases to establish a separately published chart successor.
+- Production readiness remains NOT ESTABLISHED; see [production readiness](PRODUCTION-READINESS.md). No publication was performed.
 
-Built locally with Docker Buildx for linux/amd64 and linux/arm64 from `69997c2`, with SBOM and provenance attestations, and pushed to Docker Hub. Like `rc.6` and `rc.7`, they have no keyless signature and no GitHub release or tag; the next release through the workflow must be `rc.9`.
+## Historical `0.1.0-rc.8` image release (2026-11-20)
+
+`rc.8` was published from a local build (details below); it was read-only, one application Deployment, built-in forecasting, and no sign-in (like Goldilocks). At that time, the next release workflow version was expected to be `rc.9`; the Docker image stream has since progressed through `rc.11`. Historical notes below do not describe the current candidate.
+
+Built locally with Docker Buildx for linux/amd64 and linux/arm64 from `69997c2`, with SBOM and provenance attestations, and pushed to Docker Hub. Like `rc.6` and `rc.7`, the `rc.8` images have no keyless signature and no GitHub release or tag.
 
 | Image | Index digest |
 | --- | --- |
@@ -127,6 +134,6 @@ The immutable `v0.1.0-rc.5` tag is also retained as a failed release attempt. It
 
 ## Pending repository evidence
 
-- An all-green quality-gates run on `main` at `5c193ae` or later.
-- A release through the release workflow (`0.1.0-rc.9` or later, since `rc.6` to `rc.8` already exist on Docker Hub): keyless signatures and attestations on the published digests.
-- The packaged Helm chart, checksum, and Sigstore bundle attached to the GitHub prerelease.
+- An all-green quality-gates run on `main` for the held `v0.1.0-rc.12` candidate.
+- A successful `v0.1.0-rc.12` release workflow, including keyless signatures and attestations for the published production/debug digests.
+- The packaged `kuberight-0.1.0-rc.12.tgz`, checksum, and Sigstore bundle attached to the GitHub prerelease and independently verified.

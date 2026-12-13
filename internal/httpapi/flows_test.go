@@ -261,6 +261,38 @@ func TestGenerateRecommendationBlocksReductionsOnPoorData(t *testing.T) {
 	}
 }
 
+func TestGenerateSparseLatestSampleReturnsHeldRecommendation(t *testing.T) {
+	source := healthyUsage(1)
+	for index := range source.history.CPU.Points {
+		source.history.CPU.Points[index].Timestamp = fixedNow
+	}
+	for index := range source.history.Memory.Points {
+		source.history.Memory.Points[index].Timestamp = fixedNow
+	}
+	api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source})
+	response, body := api.do(t, http.MethodPost, "/api/v1/recommendations:generate", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","dryRun":true}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	recommendation := body["recommendation"].(map[string]any)
+	if recommendation["cpuRequestMilli"].(float64) != 1000 || recommendation["memoryRequestBytes"].(float64) != float64(1<<30) {
+		t.Fatalf("sparse latest samples must not reduce requests: %v", recommendation)
+	}
+	quality := recommendation["dataQuality"].(map[string]any)
+	if quality["sufficient"] != false {
+		t.Fatalf("one latest sample was treated as sufficient: %v", quality)
+	}
+	provenance := recommendation["provenance"].(map[string]any)
+	start, err := time.Parse(time.RFC3339, provenance["observationStart"].(string))
+	if err != nil {
+		t.Fatalf("observation start is invalid: %v", err)
+	}
+	end, err := time.Parse(time.RFC3339, provenance["observationEnd"].(string))
+	if err != nil || !end.After(start) {
+		t.Fatalf("observation interval is invalid: start=%s end=%v err=%v", start, end, err)
+	}
+}
+
 func toStrings(value any) []string {
 	items, _ := value.([]any)
 	result := make([]string, 0, len(items))

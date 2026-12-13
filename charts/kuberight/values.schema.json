@@ -29,11 +29,11 @@
     "inventory": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "clusterID", "resync", "qps", "burst"],
+      "required": ["enabled", "clusterID", "qps", "burst"],
       "properties": {
         "enabled": { "type": "boolean" },
         "clusterID": { "type": "string", "maxLength": 253 },
-        "resync": { "$ref": "#/definitions/duration" },
+        "resync": { "type": "string", "deprecated": true, "description": "Removed: there is no informer/resync loop. Accepted from older values files and ignored." },
         "qps": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
         "burst": { "type": "integer", "minimum": 1, "maximum": 1000 }
       }

@@ -16,19 +16,22 @@ import SpeedOutlined from '@mui/icons-material/SpeedOutlined'
 import MonitorHeartOutlined from '@mui/icons-material/MonitorHeartOutlined'
 import LocalFireDepartmentOutlined from '@mui/icons-material/LocalFireDepartmentOutlined'
 import PlaylistAddCheckCircleOutlined from '@mui/icons-material/PlaylistAddCheckCircleOutlined'
-import { Hotspots } from './pages/Hotspots'
-import { Efficiency } from './pages/Efficiency'
-import { Workloads } from './pages/Workloads'
-import { Approvals } from './pages/Approvals'
-import { Correlation } from './pages/Correlation'
 import InsightsOutlined from '@mui/icons-material/InsightsOutlined'
-import { Forecasting } from './pages/Forecasting'
-import { Integrations } from './pages/Integrations'
-import { Recommendations } from './pages/Recommendations'
-import { Savings } from './pages/Savings'
-import { Utilization } from './pages/Utilization'
-import { Fleet } from './pages/Fleet'
-import { Policies } from './pages/Policies'
+
+import {
+  Approvals,
+  Correlation,
+  Efficiency,
+  Fleet,
+  Forecasting,
+  Hotspots,
+  Integrations,
+  Policies,
+  Recommendations,
+  Savings,
+  Utilization,
+  Workloads,
+} from './pages/lazyPages'
 
 export type NavItem = {
   label: string

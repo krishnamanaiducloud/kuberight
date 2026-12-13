@@ -2,8 +2,8 @@ apiVersion: v2
 name: kuberight
 description: Kubernetes-native resource recommendation platform
 type: application
-version: 0.1.0-rc.8
-appVersion: "0.1.0-rc.8"
+version: 0.1.0-rc.12
+appVersion: "0.1.0-rc.12"
 kubeVersion: ">=1.35.0-0"
 home: https://github.com/krishnamanaiducloud/kuberight
 sources:
@@ -13,5 +13,5 @@ maintainers:
 annotations:
   artifacthub.io/license: Apache-2.0
   artifacthub.io/changes: |
-    - kind: added
-      description: Initial development chart with secure workload defaults.
+    - kind: changed
+      description: Production-readiness hardening, private-by-default ingress, and current application version.

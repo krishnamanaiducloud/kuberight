@@ -84,7 +84,11 @@ describe('Correlation analysis', () => {
   it('shows correlations with intervals, events, forecast accuracy, evidence, and before/after', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) => ({
       ok: true, status: 200, headers: new Headers(),
-      json: async () => (url.includes('/api/v1/correlation') ? response : { items: [], status: { available: true } }),
+      json: async () => (url.includes('/api/v1/correlation')
+        ? response
+        : url.includes('/api/v1/workloads')
+          ? { items: [{ id: 'shop/Deployment/api', namespace: 'shop', kind: 'Deployment', name: 'api', containers: [{ name: 'app', cpuRequestMilli: 1000, cpuLimitMilli: 2000, memoryRequestBytes: 1 << 30, memoryLimitBytes: 2 << 30 }] }], status: { available: true } }
+          : { items: [], status: { available: true } }),
     })))
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -95,6 +99,8 @@ describe('Correlation analysis', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByText('Association, not causation', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Workload' })).toHaveValue('shop / Deployment / api')
+    expect(screen.getByText('app')).toBeInTheDocument()
     expect(screen.getByText('CPU ↔ Latency')).toBeInTheDocument()
     expect(screen.getByText('strong positive')).toBeInTheDocument()
     expect(screen.getByText('CPU leads by 1.0 h')).toBeInTheDocument()

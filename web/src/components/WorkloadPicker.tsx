@@ -16,20 +16,21 @@ type WorkloadPickerProps = {
  */
 export function WorkloadPicker({ value, onChange }: WorkloadPickerProps) {
   const [namespace, setNamespace] = useState(value?.namespace ?? '')
+  const selectedNamespace = value?.namespace ?? namespace
   const [search, setSearch] = useState('')
   const deferredSearch = useDeferredValue(search)
-  const [workload, setWorkload] = useState<WorkloadRecord | null>(null)
   const query = useQuery({
-    queryKey: ['workload-picker', namespace, deferredSearch],
-    queryFn: ({ signal }) => api.get<CollectionEnvelope>(`/api/v1/workloads?page=1&pageSize=200&sort=name&namespace=${encodeURIComponent(namespace)}&filter=${encodeURIComponent(deferredSearch)}`, { signal }),
-    enabled: namespace !== '',
+    queryKey: ['workload-picker', selectedNamespace, deferredSearch],
+    queryFn: ({ signal }) => api.get<CollectionEnvelope>(`/api/v1/workloads?page=1&pageSize=200&sort=name&namespace=${encodeURIComponent(selectedNamespace)}&filter=${encodeURIComponent(deferredSearch)}`, { signal }),
+    enabled: selectedNamespace !== '',
     retry: false,
   })
   const options = (query.data?.items ?? []) as WorkloadRecord[]
+  const workload = options.find((option) => option.namespace === value?.namespace
+    && option.kind === value.kind && option.name === value.workload) ?? null
   const containers = workload?.containers ?? []
 
   const selectWorkload = (next: WorkloadRecord | null) => {
-    setWorkload(next)
     const first = next?.containers?.[0]?.name
     onChange(next && first ? { namespace: next.namespace, kind: next.kind, workload: next.name, container: first } : undefined)
   }
@@ -42,14 +43,13 @@ export function WorkloadPicker({ value, onChange }: WorkloadPickerProps) {
       )}
       <Stack direction={{ xs: 'column', md: 'row' }} gap={1.5}>
         <NamespaceSelect
-          value={namespace}
+          value={selectedNamespace}
           onChange={(nextNamespace) => {
             setNamespace(nextNamespace)
-            setWorkload(null)
             setSearch('')
             onChange(undefined)
           }}
-          helperText={namespace === '' ? 'Select a namespace first' : 'Namespace-scoped inventory'}
+          helperText={selectedNamespace === '' ? 'Select a namespace first' : 'Namespace-scoped inventory'}
           sx={{ flex: 1, minWidth: 180 }}
         />
         <Autocomplete
@@ -57,7 +57,7 @@ export function WorkloadPicker({ value, onChange }: WorkloadPickerProps) {
           size="small"
           options={options}
           loading={query.isFetching}
-          disabled={namespace === ''}
+          disabled={selectedNamespace === ''}
           value={workload}
           onChange={(_, next) => selectWorkload(next)}
           onInputChange={(_, text, reason) => { if (reason === 'input') setSearch(text) }}
@@ -65,14 +65,14 @@ export function WorkloadPicker({ value, onChange }: WorkloadPickerProps) {
           isOptionEqualToValue={(option, selected) => option.id === selected.id}
           getOptionLabel={(option) => `${option.namespace} / ${option.kind} / ${option.name}`}
           renderInput={(params) => <TextField {...params} label="Workload" placeholder="Search namespace or name" />}
-          noOptionsText={namespace === '' ? 'Select a namespace first' : query.isError ? 'Inventory could not be loaded' : 'No matching workloads'}
+          noOptionsText={selectedNamespace === '' ? 'Select a namespace first' : query.isError ? 'Inventory could not be loaded' : 'No matching workloads'}
         />
         <TextField
           select
           size="small"
           label="Container"
           sx={{ flex: 1, minWidth: 160 }}
-          value={value?.container ?? ''}
+          value={containers.some((container) => container.name === value?.container) ? value?.container ?? '' : ''}
           disabled={!workload || containers.length === 0}
           onChange={(event) => workload && onChange({ namespace: workload.namespace, kind: workload.kind, workload: workload.name, container: event.target.value })}
         >

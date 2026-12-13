@@ -16,6 +16,7 @@ ingress:
   enabled: false
 networkPolicy:
   enabled: true
+  ingressFromSameNamespace: false
   ingress:
     - from:
         - namespaceSelector:

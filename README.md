@@ -2,7 +2,7 @@
 
 KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a single Go service that serves the API, the React dashboard, recommendations, diagnostics, and a built-in forecasting engine, installed with a Helm chart or standalone manifests. It needs only an existing Prometheus.
 
-> **Release candidate:** the source candidate passes its pull-request quality gates, but no signed release has been published yet. A source checkout, chart version, or Dockerfile is not evidence that an image exists. Verify a signed release and its digest before deploying.
+> **Held release candidate:** the working tree targets `0.1.0-rc.12`; the latest published production and debug images are `0.1.0-rc.11`. This working tree has not passed hosted CI and no signed `rc.12` release exists. Verify a signed release and its digest before deploying; a source checkout, chart version, or Dockerfile is not proof an image exists.
 
 ## What works today
 
@@ -438,11 +438,11 @@ These were functional runs on a small cluster. Accuracy is evaluated separately,
 
 **No forecast?** A forecast needs at least 48 samples with no gap longer than three steps, and no fewer samples than the horizon. That is 48 hours for hourly forecasts and 48 days for 30- and 90-day forecasts. The error says how many samples exist. On OpenShift, platform Prometheus keeps 15 days by default.
 
-**A shell for debugging.** The production image has no shell. Build the debug variant, which adds a BusyBox shell (`/busybox/sh`) and still runs as non-root, with `docker build --target debug -t <registry>/kuberight:<version>-debug .`. Then attach it to the running pod without restarting it, or start a copy on OpenShift:
+**A shell for debugging.** The production image has no shell. Build the debug variant, which adds a BusyBox shell (`/bin/sh`) and still runs as non-root, with `docker build --target debug -t <registry>/kuberight:<version>-debug .`. Then attach it to the running pod without restarting it, or start a copy on OpenShift:
 
 ```sh
-kubectl debug -n kuberight -it deploy/kuberight --image=<registry>/kuberight:<version>-debug --target=kuberight -- /busybox/sh
-oc debug -n kuberight deploy/kuberight --image=<registry>/kuberight:<version>-debug -- /busybox/sh
+kubectl debug -n kuberight -it deploy/kuberight --image=<registry>/kuberight:<version>-debug --target=kuberight -- /bin/sh
+oc debug -n kuberight deploy/kuberight --image=<registry>/kuberight:<version>-debug -- /bin/sh
 ```
 
 Ephemeral containers need permission to update `pods/ephemeralcontainers`. Never run the debug image as the regular Deployment.

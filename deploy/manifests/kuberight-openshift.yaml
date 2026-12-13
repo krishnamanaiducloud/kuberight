@@ -4,7 +4,6 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: kuberight
-
 ---
 # Source: kuberight/templates/networkpolicy.yaml
 apiVersion: networking.k8s.io/v1
@@ -13,11 +12,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 spec:
   podSelector:
@@ -29,18 +28,12 @@ spec:
     - Ingress
   ingress:
     - from:
-        - podSelector: {}
-      ports:
-        - protocol: TCP
-          port: 8080
-    - from:
       - namespaceSelector:
           matchLabels:
             network.openshift.io/policy-group: ingress
       ports:
       - port: 8080
         protocol: TCP
-
 ---
 # Source: kuberight/templates/pdb.yaml
 apiVersion: policy/v1
@@ -49,11 +42,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 spec:
   minAvailable: 1
@@ -62,7 +55,6 @@ spec:
       app.kubernetes.io/name: kuberight
       app.kubernetes.io/instance: kuberight
       app.kubernetes.io/component: server
-
 ---
 # Source: kuberight/templates/serviceaccount.yaml
 apiVersion: v1
@@ -71,14 +63,13 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 automountServiceAccountToken: true
-
 ---
 # Source: kuberight/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -87,11 +78,11 @@ metadata:
   name: kuberight-workloads
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 rules:
   # Pod ownerReferences attribute container metrics to exact controllers;
@@ -119,7 +110,6 @@ rules:
   - apiGroups: [""]
     resources: ["limitranges", "resourcequotas"]
     verbs: ["list"]
-
 ---
 # Source: kuberight/templates/rbac.yaml
 # The Thanos Querier tenancy port answers for one namespace to whoever may
@@ -130,17 +120,16 @@ metadata:
   name: kuberight-monitoring-view
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 rules:
   - apiGroups: ["metrics.k8s.io"]
     resources: ["pods"]
     verbs: ["get"]
-
 ---
 # Source: kuberight/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -149,11 +138,11 @@ metadata:
   name: kuberight-workloads
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -163,7 +152,6 @@ subjects:
   - kind: ServiceAccount
     name: kuberight
     namespace: kuberight
-
 ---
 # Source: kuberight/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -172,11 +160,11 @@ metadata:
   name: kuberight-monitoring-view
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -186,7 +174,6 @@ subjects:
   - kind: ServiceAccount
     name: kuberight
     namespace: kuberight
-
 ---
 # Source: kuberight/templates/service.yaml
 apiVersion: v1
@@ -195,11 +182,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 spec:
   type: ClusterIP
@@ -212,7 +199,6 @@ spec:
       port: 8080
       targetPort: http
       protocol: TCP
-
 ---
 # Source: kuberight/templates/deployment.yaml
 apiVersion: apps/v1
@@ -221,11 +207,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 spec:
   replicas: 1
@@ -258,7 +244,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: kuberight
-          image: "mohankrishna999/kuberight:0.1.0-rc.8"
+          image: "mohankrishna999/kuberight:0.1.0-rc.12"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -285,8 +271,6 @@ spec:
               value: "true"
             - name: KUBERIGHT_CLUSTER_ID
               value: "kuberight"
-            - name: KUBERIGHT_INVENTORY_RESYNC
-              value: "10m"
             - name: KUBERIGHT_KUBERNETES_QPS
               value: "50"
             - name: KUBERIGHT_KUBERNETES_BURST
@@ -358,7 +342,6 @@ spec:
               app.kubernetes.io/component: server
       nodeSelector:
         kubernetes.io/os: linux
-
 ---
 # Source: kuberight/templates/route.yaml
 apiVersion: route.openshift.io/v1
@@ -367,11 +350,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.8
+    helm.sh/chart: kuberight-0.1.0-rc.12
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.8"
+    app.kubernetes.io/version: "0.1.0-rc.12"
     app.kubernetes.io/component: server
 spec:
   to:

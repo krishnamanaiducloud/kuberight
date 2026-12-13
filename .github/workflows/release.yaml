@@ -36,12 +36,22 @@ jobs:
           version=${tag#v}
           chart_version=$(awk '$1 == "version:" { gsub(/"/, "", $2); print $2; exit }' charts/kuberight/Chart.yaml)
           app_version=$(awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2; exit }' charts/kuberight/Chart.yaml)
+          dashboard_version=$(awk -F'"' '$2 == "version" { print $4; exit }' web/package.json)
+          dashboard_lock_version=$(awk -F'"' '$2 == "version" { print $4; exit }' web/package-lock.json)
           test "$version" = "$chart_version" || {
             echo "release tag $version does not match chart version $chart_version" >&2
             exit 1
           }
           test "$version" = "$app_version" || {
             echo "release tag $version does not match chart appVersion $app_version" >&2
+            exit 1
+          }
+          test "$version" = "$dashboard_version" || {
+            echo "release tag $version does not match dashboard package version $dashboard_version" >&2
+            exit 1
+          }
+          test "$version" = "$dashboard_lock_version" || {
+            echo "release tag $version does not match dashboard lockfile version $dashboard_lock_version" >&2
             exit 1
           }
           git merge-base --is-ancestor "$GITHUB_SHA" "origin/main" || {
