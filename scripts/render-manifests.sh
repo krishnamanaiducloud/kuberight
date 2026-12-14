@@ -44,7 +44,19 @@ render() {
   helm template kuberight "$chart" \
     --namespace "$namespace" \
     --set namespace.create=true \
-    "$@" >"$tmp/$name.yaml"
+    "$@" >"$tmp/$name.raw"
+  # Helm 4 adds a blank line before document separators compared with Helm 3.
+  # Drop only blank lines directly before `---` so checked-in output stays
+  # deterministic on both supported major versions without changing YAML.
+  awk '
+    NF {
+      if ($0 != "---" && pending_blank) print ""
+      print
+      pending_blank = 0
+      next
+    }
+    { pending_blank = 1 }
+  ' "$tmp/$name.raw" >"$tmp/$name.yaml"
 }
 
 render kuberight
