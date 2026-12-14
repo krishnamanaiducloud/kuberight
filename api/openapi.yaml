@@ -2052,7 +2052,7 @@ components:
         change is offered, and `no_change` means the container is already
         within the minimum meaningful change. All are returned with HTTP 200
         like any result.
-      required: [status, statusReasons, riskScore, current, recommended, safetyMargins, seasonality, validation, outOfSample, qos, checks, autoscaling, memoryRisk, expectedSavings, validFor, validForSeconds, explanation]
+      required: [status, statusReasons, riskScore, current, recommended, safetyMargins, seasonality, validation, outOfSample, qos, checks, autoscaling, expectedSavings, validFor, validForSeconds, explanation]
       properties:
         status:
           type: string
@@ -2839,7 +2839,7 @@ components:
         events:
           type: object
           additionalProperties: false
-          required: [available, restarts, oomKills, oomAvailable, throttlingAvailable, throttlingRatio, throttlingPeakRatio]
+          required: [available, restarts, oomKills, throttlingAvailable, throttlingRatio, throttlingPeakRatio]
           properties:
             available:
               type: boolean
