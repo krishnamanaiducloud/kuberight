@@ -24,16 +24,19 @@ repository. It runs only for a version tag whose commit is reachable from
 `main`. Direct chart uploads bypass the signed-release and no-vulnerability
 gates and must not be used for a release.
 
-1. Use the repository release workflow and a semver tag that exactly matches
-   `Chart.yaml`, `appVersion`, and the dashboard version. The release workflow
+1. Use the repository release workflow and a semver tag that matches
+   `appVersion` and the dashboard version. Set the chart's own semver in
+   `Chart.yaml` and keep it different from the image tag: Docker Hub stores
+   both artifacts under `mohankrishna999/kuberight`, where an equal tag would
+   replace the image with the chart or vice versa. The release workflow
    requires the tagged commit to be reachable from `main`.
 2. Run the release quality gates before publishing. Build the production image
    for `linux/amd64` and `linux/arm64`; scan every OS and application package
    with Trivy at all severities and Grype through `negligible`. **Do not publish
    when either scanner reports a vulnerability.** Include SBOMs, verify
    signatures and chart checksum, and smoke test the production image.
-3. Run `helm lint --strict`, package the chart with the release and app
-   versions, render all supported profiles, and inspect the package contents
+3. Run `helm lint --strict`, package the chart with its chart version and the
+   image release as `appVersion`, render all supported profiles, and inspect the package contents
    (`README.md`, `LICENSE`, profiles, and dashboards must be present).
 4. Authenticate to Docker Hub through the release environment's scoped secret.
    Do not place a token in source control, logs, command arguments, or a local
@@ -53,13 +56,14 @@ gates and must not be used for a release.
 Example chart package/push commands (run only after the release gate passes):
 
 ```sh
-VERSION=0.1.0-rc.13
+CHART_VERSION=0.1.0-rc.13.1
+APP_VERSION=0.1.0-rc.13
 helm lint --strict charts/kuberight
-helm package charts/kuberight --version "$VERSION" --app-version "$VERSION" \
+helm package charts/kuberight --version "$CHART_VERSION" --app-version "$APP_VERSION" \
   --destination release-chart
-sha256sum "release-chart/kuberight-${VERSION}.tgz" \
-  > "release-chart/kuberight-${VERSION}.tgz.sha256"
-helm push "release-chart/kuberight-${VERSION}.tgz" \
+sha256sum "release-chart/kuberight-${CHART_VERSION}.tgz" \
+  > "release-chart/kuberight-${CHART_VERSION}.tgz.sha256"
+helm push "release-chart/kuberight-${CHART_VERSION}.tgz" \
   oci://registry-1.docker.io/mohankrishna999
 
 # Publish OCI repository metadata after ORAS is installed and registry auth is set:
@@ -74,16 +78,26 @@ ID, or the ID of another Artifact Hub repository.
 
 ## Current disposition
 
-The checked-in chart version is `0.1.0-rc.13`. RC.12 was not published because
-the hosted release quality gate failed in a mobile browser contract test.
-RC.13 passed the PR and release-tag quality gates, including hosted builds and
-amd64/ARM64 CI scans. The release publisher then failed before its full
-all-severity scans because the `dockerhub-release` GitHub environment lacks
-`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; no image or chart was published.
-Configure those scoped environment secrets and rerun the failed release job.
-After the chart is published, register KubeRight's OCI repository in Artifact
-Hub and set its own repository ID before publishing the Verified Publisher
-metadata. Production readiness is not established. Do not
+The checked-in chart version is `0.1.0-rc.13.1`; its `appVersion` is
+`0.1.0-rc.13`. RC.12 was not published because the hosted release quality
+gate failed in a mobile browser contract test. RC.13 passed hosted quality
+gates, but the release publisher stopped at Docker Hub login because its
+GitHub environment lacks `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
+
+The tagged RC.13 source was then built on WSL. Production and debug multi-arch
+images were scanned with Trivy at all severities and Grype with zero findings
+on amd64 and arm64; SPDX SBOMs were generated and all four variants passed
+`/healthz` and `/readyz` smoke checks. The images were published with digests
+`sha256:cd285bf8ce648d07e692dbc737ad06b306e00e80e2a0c5b6db27c43fb428875c`
+and `sha256:69ea12a4724eac05167af9c3da8320e7ee363869a23d5bbc6f5f9917b99fc3f1`.
+Chart `0.1.0-rc.13.1` passed strict Helm lint and is published at OCI digest
+`sha256:85e08241f3e29bc50cb4a3ac74410626ed3bb00fe97484ea93b397fd2c9a8fff`.
+It was pulled back and byte-compared with the WSL package. WSL did not produce
+the GitHub Actions keyless release signature.
+
+Register KubeRight's OCI repository in Artifact Hub and set its own repository
+ID before publishing the Verified Publisher metadata. The badge remains **NOT ESTABLISHED** until Artifact Hub processes
+that metadata. Production readiness is not established. Do not
 describe the chart as production certified. Current known gaps and evidence
 are linked from the
 [chart README](../charts/kuberight/README.md) and

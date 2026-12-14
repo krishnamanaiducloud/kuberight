@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      chart_version: ${{ steps.version.outputs.chart_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,8 +39,8 @@ jobs:
           app_version=$(awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2; exit }' charts/kuberight/Chart.yaml)
           dashboard_version=$(awk -F'"' '$2 == "version" { print $4; exit }' web/package.json)
           dashboard_lock_version=$(awk -F'"' '$2 == "version" { print $4; exit }' web/package-lock.json)
-          test "$version" = "$chart_version" || {
-            echo "release tag $version does not match chart version $chart_version" >&2
+          test "$version" != "$chart_version" || {
+            echo "chart version must differ from image version to avoid overwriting the image tag in Docker Hub OCI" >&2
             exit 1
           }
           test "$version" = "$app_version" || {
@@ -54,6 +55,7 @@ jobs:
             echo "release tag $version does not match dashboard lockfile version $dashboard_lock_version" >&2
             exit 1
           }
+          echo "chart_version=$chart_version" >> "$GITHUB_OUTPUT"
           git merge-base --is-ancestor "$GITHUB_SHA" "origin/main" || {
             echo "release commit must be reachable from main" >&2
             exit 1
@@ -78,6 +80,7 @@ jobs:
     env:
       BACKEND_IMAGE: docker.io/mohankrishna999/kuberight
       VERSION: ${{ needs.version.outputs.version }}
+      CHART_VERSION: ${{ needs.version.outputs.chart_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,11 +95,11 @@ jobs:
           mkdir -p release-chart
           helm lint --strict charts/kuberight
           helm package charts/kuberight \
-            --version "$VERSION" --app-version "$VERSION" \
+            --version "$CHART_VERSION" --app-version "$VERSION" \
             --destination release-chart
-          chart="release-chart/kuberight-${VERSION}.tgz"
+          chart="release-chart/kuberight-${CHART_VERSION}.tgz"
           test -s "$chart"
-          helm show chart "$chart" | grep -Fx "version: $VERSION"
+          helm show chart "$chart" | grep -Fx "version: $CHART_VERSION"
           helm show chart "$chart" | grep -Fx "appVersion: $VERSION"
           sha256sum "$chart" > "${chart}.sha256"
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
@@ -380,7 +383,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chart="release-chart/kuberight-${VERSION}.tgz"
+          chart="release-chart/kuberight-${CHART_VERSION}.tgz"
           bundle="${chart}.sigstore.json"
           cosign sign-blob "$chart" --bundle "$bundle" --yes
           cosign verify-blob "$chart" --bundle "$bundle" \
@@ -469,13 +472,13 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
-          chart="release-chart/kuberight-${VERSION}.tgz"
+          chart="release-chart/kuberight-${CHART_VERSION}.tgz"
           test -s "$chart"
           printf '%s' "$DOCKERHUB_TOKEN" | helm registry login registry-1.docker.io \
             --username "$DOCKERHUB_USERNAME" --password-stdin
           chart_ref=oci://registry-1.docker.io/mohankrishna999/kuberight
-          if helm pull "$chart_ref" --version "$VERSION" --destination /tmp/kuberight-chart-check 2>/tmp/kuberight-chart-pull.err; then
-            cmp -- "$chart" "/tmp/kuberight-chart-check/kuberight-${VERSION}.tgz"
+          if helm pull "$chart_ref" --version "$CHART_VERSION" --destination /tmp/kuberight-chart-check 2>/tmp/kuberight-chart-pull.err; then
+            cmp -- "$chart" "/tmp/kuberight-chart-check/kuberight-${CHART_VERSION}.tgz"
           elif grep -Eqi 'manifest unknown|name unknown|not found' /tmp/kuberight-chart-pull.err; then
             helm push "$chart" oci://registry-1.docker.io/mohankrishna999
           else
@@ -483,9 +486,9 @@ jobs:
             exit 1
           fi
           helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
-            --version "$VERSION" | grep -Fx "version: $VERSION"
+            --version "$CHART_VERSION" | grep -Fx "version: $CHART_VERSION"
           helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
-            --version "$VERSION" | grep -Fx "appVersion: $VERSION"
+            --version "$CHART_VERSION" | grep -Fx "appVersion: $VERSION"
           helm registry logout registry-1.docker.io
       - name: Create or complete GitHub release
         uses: softprops/action-gh-release@e598afbe1493e6b1bafb1f389cabb956eab91231 # v3.0.3
