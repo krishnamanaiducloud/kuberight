@@ -38,13 +38,14 @@ gates and must not be used for a release.
 4. Authenticate to Docker Hub through the release environment's scoped secret.
    Do not place a token in source control, logs, command arguments, or a local
    example file.
-5. Publish the chart with `helm push` to the OCI repository. Publish the
-   `artifacthub-repo.yml` as the `artifacthub.io` OCI tag using `oras` and the
-   Artifact Hub repository metadata media type documented above.
-6. Add/register the OCI repository in the Artifact Hub account. Copy that
-   repository's own ID into `docs/metadata/artifacthub-repo.yml`, publish the
-   metadata tag again, and verify that Artifact Hub marks the publisher only
-   after its next successful processing run.
+5. Add/register the OCI repository in the Artifact Hub account after the first
+   chart push. Copy the repository's own ID into
+   `docs/metadata/artifacthub-repo.yml`; do not use an ID from another project.
+6. Merge that metadata change to `main`, then run the **Publish Artifact Hub
+   verification metadata** workflow. It pushes the `artifacthub.io` OCI tag
+   with the required Artifact Hub media type and pulls it back for a byte-for-
+   byte check. The Verified Publisher badge appears after Artifact Hub's next
+   successful processing run.
 7. Pull the chart back from OCI, verify chart/app versions and SHA-256, render
    it, and confirm the package is indexed with the expected README, license,
    image, and links.
