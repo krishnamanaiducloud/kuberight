@@ -53,7 +53,7 @@ gates and must not be used for a release.
 Example chart package/push commands (run only after the release gate passes):
 
 ```sh
-VERSION=0.1.0-rc.12
+VERSION=0.1.0-rc.13
 helm lint --strict charts/kuberight
 helm package charts/kuberight --version "$VERSION" --app-version "$VERSION" \
   --destination release-chart
@@ -74,9 +74,15 @@ ID, or the ID of another Artifact Hub repository.
 
 ## Current disposition
 
-The checked-in chart version is `0.1.0-rc.12`, but RC.12 is marked **HELD** and
-production readiness is not established. Do not describe the chart as
-production certified. Current known gaps and evidence are linked from the
+The checked-in chart version is `0.1.0-rc.13`. RC.12 was not published because
+the hosted release quality gate failed in a mobile browser contract test.
+The RC.13 mobile range regression, strict Helm lint, and generated-manifest
+freshness passed locally; all hosted gates, including image vulnerability
+scans, are still required before publication. Register KubeRight's OCI
+repository in Artifact Hub and set its own repository ID before publishing the
+Verified Publisher metadata. Production readiness is not established. Do not
+describe the chart as production certified. Current known gaps and evidence
+are linked from the
 [chart README](../charts/kuberight/README.md) and
 [validation evidence](VALIDATION-EVIDENCE.md). A publish must be tied to the
 reviewed source commit, release pipeline, image digest, and vulnerability

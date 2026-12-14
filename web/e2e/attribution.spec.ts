@@ -168,10 +168,10 @@ test('queries a custom range in UTC and explains a range beyond retention', asyn
   await mockApi(page, mock)
   await page.goto('/workloads/default/Deployment/netshoot')
   await expect(page.getByRole('heading', { level: 1, name: 'netshoot' })).toBeVisible()
-  await page.getByLabel('Range').click()
+  await page.getByRole('combobox', { name: 'Range' }).click()
   await page.getByRole('option', { name: '365 days' }).click()
   await expect.poll(() => mock.signalsUrls.some((search) => search.includes('window=8760h'))).toBe(true)
-  await page.getByLabel('Range').click()
+  await page.getByRole('combobox', { name: 'Range' }).click()
   await page.getByRole('option', { name: 'Custom range…' }).click()
   const form = page.getByRole('form', { name: 'Custom time range' })
   // An end before the start is rejected in the browser.

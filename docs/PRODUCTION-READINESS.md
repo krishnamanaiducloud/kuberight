@@ -1,5 +1,34 @@
 # Production readiness
 
+## Release candidate update — 2026-12-13
+
+The immutable `v0.1.0-rc.12` release run reached the quality gates but failed
+the mobile browser contract test because its `Range` label selected both a
+visible combobox and a hidden input. Image/chart publication jobs were skipped;
+no RC.12 image or chart was published. Backend, API, Helm/Kubernetes schema,
+secret scanning, and dependency vulnerability jobs passed in that run. Image
+vulnerability scans did not run because the build-and-scan job was downstream
+of the failed mandatory gate, so this is not a clean image-scan result for
+RC.12.
+
+The current local candidate is `0.1.0-rc.13`. The browser test now addresses
+the visible control by its combobox role, chart/package versions and examples
+are aligned to RC.13, and standalone manifests were regenerated. Strict Helm
+lint and deterministic manifest freshness passed locally. The full 58-case
+desktop/mobile Playwright and accessibility suite passed in a Node 26
+container. Frontend
+lint, type-check, 74 unit tests, production build, and `npm audit
+--audit-level=low` also passed (zero findings). RC.13 has amd64 production
+and debug images built locally; Trivy reported zero findings at all severities,
+Grype reported none, Syft generated SPDX SBOMs, and both images returned HTTP
+200 from `/healthz` and `/readyz`. RC.13 has not yet run hosted CI or
+multi-architecture image scans and has not been published. Production
+readiness therefore remains **not established**. The Artifact Hub repository
+is not yet registered for KubeRight, its `repositoryID` remains empty, and the
+Verified Publisher badge cannot be claimed until the chart is published, its
+own Artifact Hub ID is configured, the metadata workflow succeeds, and
+Artifact Hub processes it.
+
 **Working-tree validation (2026-12-13; dirty tree based on `3fea6ba`):** Frontend `npm ci`, lint, TypeScript type-check, all 61 unit tests, production build, and `npm audit --audit-level=low` pass (zero findings). Go race tests pass across `./cmd/...` and `./internal/...` with PostgreSQL integration enabled; aggregate statement coverage is 76.4%. `go vet` passes. Strict Helm lint, production/OpenShift profile renders, deterministic standalone manifest generation and `--check` pass. The held `rc.12` chart packages locally with matching chart version fields; the dashboard package and lockfile versions were also aligned, and lint/typecheck/build/npm audit were rerun. The installation and values guides were reconciled with the implementation: no in-app authentication, built-in Go forecasting, no-op inventory resync removed while old values/env are ignored, and private-by-default NetworkPolicy ingress. A fresh disposable Kind v1.37.0 deployment confirmed the default NetworkPolicy has no pod ingress peers and the documented port-forward still returns healthy `/healthz`; a second fresh Kind v1.37.0 deployment with Prometheus, kube-state-metrics, nginx, and a CPU worker exercised live inventory, metric integration, `/readyz`, and a dry-run recommendation. The sample nginx and KubeRight readiness endpoints returned HTTP 200; the sparse-history recommendation regression was fixed and passed the HTTP API race test. Both disposable clusters were deleted afterward. This remains local smoke evidence, not hosted CI evidence or recommendation-accuracy validation.
 
 **Final working-tree revalidation (2026-12-13):** Node 26 lint, type-check, build, audit and all 61 frontend unit tests passed. The 50-case Playwright browser/accessibility suite passed with the workflow's two workers on desktop and mobile; an initial 12-worker run while other suites were saturating the shared host had timeouts/ENOMEM and was rerun under the workflow setting. Go race tests passed with PostgreSQL 18 integration enabled, and `go vet` and the production build passed. `govulncheck` and Python `pip-audit` found no known vulnerabilities; OpenAPI validation and parity passed (53 operations, 19 dashboard endpoints, 6 critical schemas). Helm strict lint and deterministic manifest `--check` passed. Production and debug amd64 images and the production arm64 image built locally; Trivy reported zero HIGH/CRITICAL vulnerabilities and Grype reported none. Syft SPDX SBOMs were generated. Production/debug amd64 and production arm64 images ran read-only as UID 65532 and returned HTTP 200 from `/healthz` and `/readyz`; arm64 used QEMU/binfmt. No artifact was pushed. These are local working-tree checks, not CI on a reviewed commit. Production readiness is still not established: a real OpenShift deployment, reviewed CI run, external security assessment, and verification of gateway/network access restrictions remain open.
@@ -25,7 +54,7 @@ The attached production-readiness checklist is evaluated against the exact local
 | External security and network boundary | **NOT VERIFIED** | No penetration test or live proof of gateway/TLS policy and bypass-path restrictions. KubeRight has no in-app authentication. |
 | Kubernetes recommendation accuracy and performance | **NOT VERIFIED** | Sample smoke is not a representative accuracy study. No candidate benchmark at 10/100/500/1000 workloads or tested service SLO/RPO/RTO exists. |
 | Database upgrade/rollback and backup/restore | **PARTIAL** | PostgreSQL integration tests passed; a current-candidate live upgrade/rollback and restore rehearsal was not run in this validation round. |
-| Signed/tagged release and published digest verification | **NOT RUN** | `0.1.0-rc.12` is HELD; no image or chart was published. |
+| Signed/tagged release and published digest verification | **NOT RUN** | `0.1.0-rc.12` failed its hosted release workflow at the mobile browser contract test; publication jobs were skipped, so no image or chart was published. |
 
 ### Advanced resource-intelligence acceptance
 
@@ -67,7 +96,7 @@ The live evidence is summarized in the README's [Live validation](../README.md#l
 ## Open release gates
 
 1. Run the full quality-gates workflow on the reviewed candidate and require a green result.
-2. After CI and owner release authorization, publish the held `v0.1.0-rc.12` through the release workflow. The chart metadata now matches the workflow's tag check; the workflow builds, scans, keyless-signs the multi-architecture images, and packages/attests the Helm chart.
+2. After CI and owner release authorization, publish a new candidate tag only after the failed gate is corrected (RC.12 is immutable and must not be reused) through the release workflow. The chart metadata now matches the workflow's tag check; the workflow builds, scans, keyless-signs the multi-architecture images, and packages/attests the Helm chart.
 3. Verify the published Docker Hub digests, image signatures/attestations, chart checksum/signature bundle, and GitHub prerelease. Earlier immutable tags and failed release attempts remain recorded in the [release status](RELEASE-STATUS.md).
 
 ## Scope

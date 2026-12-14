@@ -1,16 +1,16 @@
 # Release status
 
-## Current held source candidate (2026-12-14)
+## Current source candidate (2026-12-13)
 
-- Candidate: `0.1.0-rc.12`; chart, app, and dashboard package versions are aligned.
-- Status: HELD pending the complete hosted validation run on the combined RC12 revision and the signed release pipeline. No RC12 image, chart package, GitHub release, or Artifact Hub listing is published yet.
-- RC11 remains the latest published image candidate; see the historical verification below. RC12 release notes and current production readiness evidence are in [production readiness](PRODUCTION-READINESS.md) and [validation evidence](VALIDATION-EVIDENCE.md).
-- Artifact Hub requires registering the chart's OCI repository after its first verified publication; the repository metadata template must use the new repository ID issued by Artifact Hub.
+- Candidate: `0.1.0-rc.13`; chart, app, and dashboard package versions are aligned.
+- Status: local validation passed for frontend lint, type-check, 74 unit tests, production build, zero-finding npm audit, all 58 desktop/mobile browser and accessibility cases, strict Helm lint, all four profile renders, and manifest freshness. Local amd64 production/debug images built, passed Trivy all-severity and Grype scans with zero findings, generated SPDX SBOMs, and returned healthy `/healthz` and `/readyz`. Hosted RC.13 CI, multi-architecture release scans, and publication remain pending.
+- The immutable `v0.1.0-rc.12` hosted release workflow failed its mobile browser contract test; build, image-scan, and publication jobs were skipped. Do not reuse or move RC.12. RC11 remains the latest published image candidate; no Helm chart has been published.
+- Artifact Hub Verified Publisher is **NOT ESTABLISHED**. Register KubeRight's OCI repository, use its own Artifact Hub repository ID in `docs/metadata/artifacthub-repo.yml`, publish the `artifacthub.io` metadata tag through the workflow, and verify the catalog displays the badge after processing. See [production readiness](PRODUCTION-READINESS.md), [Helm publishing](helm-publishing.md), and [validation evidence](VALIDATION-EVIDENCE.md).
 
 - Candidate: `0.1.0-rc.11`, published from a local build (below); read-only, one application Deployment, built-in forecasting, no sign-in (like Goldilocks)
 - Status: release candidate; see [production readiness](PRODUCTION-READINESS.md) (87/100)
 - Previous releases: `0.1.0-rc.10` to `0.1.0-rc.6` (local builds, below) and `v0.1.0-rc.4` (release workflow, 2026-11-19)
-- The next release through the release workflow must be `0.1.0-rc.12` or later.
+- RC.12 is immutable and failed its hosted gate; use a new RC.13 tag only after its reviewed commit passes the complete hosted workflow.
 
 ## Published `0.1.0-rc.11` images (2026-11-21)
 
