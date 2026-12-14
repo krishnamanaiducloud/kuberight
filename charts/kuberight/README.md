@@ -5,9 +5,10 @@ recommendations. Its ServiceAccount is read-only: it does not patch or restart
 workloads. Applying an approved recommendation remains an operator or GitOps
 action.
 
-> **Release status:** `0.1.0-rc.13` is the next release candidate after RC.12
-> failed a hosted browser test. RC.13 has not passed hosted gates or been
-> published. Production readiness remains **not established**. Review the
+> **Release status:** `0.1.0-rc.13` passed hosted quality gates. Its release
+> publish job stopped at Docker Hub login because the release environment lacks
+> credentials; no RC.13 image or chart was published. Production readiness
+> remains **not established**. Review the
 > [production readiness report](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md)
 > and [known limitations](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/known-limitations.md)
 > before evaluation. This chart release does not mean production certification.

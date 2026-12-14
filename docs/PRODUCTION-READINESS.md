@@ -11,23 +11,28 @@ vulnerability scans did not run because the build-and-scan job was downstream
 of the failed mandatory gate, so this is not a clean image-scan result for
 RC.12.
 
-The current local candidate is `0.1.0-rc.13`. The browser test now addresses
-the visible control by its combobox role, chart/package versions and examples
-are aligned to RC.13, and standalone manifests were regenerated. Strict Helm
-lint and deterministic manifest freshness passed locally. The full 58-case
-desktop/mobile Playwright and accessibility suite passed in a Node 26
-container. Frontend
-lint, type-check, 74 unit tests, production build, and `npm audit
---audit-level=low` also passed (zero findings). RC.13 has amd64 production
-and debug images built locally; Trivy reported zero findings at all severities,
-Grype reported none, Syft generated SPDX SBOMs, and both images returned HTTP
-200 from `/healthz` and `/readyz`. RC.13 has not yet run hosted CI or
-multi-architecture image scans and has not been published. Production
-readiness therefore remains **not established**. The Artifact Hub repository
-is not yet registered for KubeRight, its `repositoryID` remains empty, and the
-Verified Publisher badge cannot be claimed until the chart is published, its
-own Artifact Hub ID is configured, the metadata workflow succeeds, and
-Artifact Hub processes it.
+RC.12's browser selector issue was corrected in `0.1.0-rc.13`; chart/package
+versions and examples are aligned, and standalone manifests were regenerated.
+Local validation passed: Node 26 frontend lint, type-check, 74 unit tests,
+production build, zero-finding `npm audit --audit-level=low`, all 58
+desktop/mobile Playwright and accessibility cases, strict Helm lint, all four
+profile renders, and manifest freshness. PR run `49195528066` and the RC.13
+release-tag quality gates in run `49196746700` passed. Hosted amd64 and ARM64
+images built, passed CI Trivy scans, and completed smoke, Kind, and live browser
+checks. Local amd64 production/debug images also returned zero findings in
+Trivy at all severities and Grype; Syft SPDX SBOMs were generated, and both
+images returned HTTP 200 from `/healthz` and `/readyz`.
+
+The release's `Stage, verify, and promote` job failed at Docker Hub login with
+`Username and password required`. The `dockerhub-release` environment does not
+have `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. This occurred before the
+release-specific all-severity multi-architecture Trivy/Grype scans, signing,
+and publication, so no RC.13 image or chart was published. Add those scoped
+GitHub environment secrets and rerun the failed release job. Production
+readiness remains **not established**. The Artifact Hub repository is not yet
+registered for KubeRight, its `repositoryID` remains empty, and the Verified
+Publisher badge cannot be claimed until publication, metadata verification,
+and Artifact Hub processing succeed.
 
 **Working-tree validation (2026-12-13; dirty tree based on `3fea6ba`):** Frontend `npm ci`, lint, TypeScript type-check, all 61 unit tests, production build, and `npm audit --audit-level=low` pass (zero findings). Go race tests pass across `./cmd/...` and `./internal/...` with PostgreSQL integration enabled; aggregate statement coverage is 76.4%. `go vet` passes. Strict Helm lint, production/OpenShift profile renders, deterministic standalone manifest generation and `--check` pass. The held `rc.12` chart packages locally with matching chart version fields; the dashboard package and lockfile versions were also aligned, and lint/typecheck/build/npm audit were rerun. The installation and values guides were reconciled with the implementation: no in-app authentication, built-in Go forecasting, no-op inventory resync removed while old values/env are ignored, and private-by-default NetworkPolicy ingress. A fresh disposable Kind v1.37.0 deployment confirmed the default NetworkPolicy has no pod ingress peers and the documented port-forward still returns healthy `/healthz`; a second fresh Kind v1.37.0 deployment with Prometheus, kube-state-metrics, nginx, and a CPU worker exercised live inventory, metric integration, `/readyz`, and a dry-run recommendation. The sample nginx and KubeRight readiness endpoints returned HTTP 200; the sparse-history recommendation regression was fixed and passed the HTTP API race test. Both disposable clusters were deleted afterward. This remains local smoke evidence, not hosted CI evidence or recommendation-accuracy validation.
 

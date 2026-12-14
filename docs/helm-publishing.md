@@ -76,11 +76,14 @@ ID, or the ID of another Artifact Hub repository.
 
 The checked-in chart version is `0.1.0-rc.13`. RC.12 was not published because
 the hosted release quality gate failed in a mobile browser contract test.
-The RC.13 mobile range regression, strict Helm lint, and generated-manifest
-freshness passed locally; all hosted gates, including image vulnerability
-scans, are still required before publication. Register KubeRight's OCI
-repository in Artifact Hub and set its own repository ID before publishing the
-Verified Publisher metadata. Production readiness is not established. Do not
+RC.13 passed the PR and release-tag quality gates, including hosted builds and
+amd64/ARM64 CI scans. The release publisher then failed before its full
+all-severity scans because the `dockerhub-release` GitHub environment lacks
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; no image or chart was published.
+Configure those scoped environment secrets and rerun the failed release job.
+After the chart is published, register KubeRight's OCI repository in Artifact
+Hub and set its own repository ID before publishing the Verified Publisher
+metadata. Production readiness is not established. Do not
 describe the chart as production certified. Current known gaps and evidence
 are linked from the
 [chart README](../charts/kuberight/README.md) and
