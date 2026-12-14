@@ -8,18 +8,19 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build --sourcemap=false",
+    "build": "node node_modules/typescript-7/bin/tsc -b && vite build --sourcemap=false",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:e2e:live": "playwright test --config playwright.live.config.ts",
-    "typecheck": "tsc -b --pretty false"
+    "typecheck": "node node_modules/typescript-7/bin/tsc -b --pretty false",
+    "brand:assets": "node scripts/brand-assets.mjs"
   },
   "dependencies": {
     "@emotion/react": "11.14.0",
     "@emotion/styled": "11.14.1",
-    "@mui/icons-material": "7.3.11",
-    "@mui/material": "7.3.11",
+    "@mui/icons-material": "9.5.0",
+    "@mui/material": "9.5.0",
     "@tanstack/react-query": "5.107.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -40,6 +41,7 @@
     "globals": "17.14.0",
     "jsdom": "31.0.1",
     "typescript": "6.0.3",
+    "typescript-7": "npm:typescript@7.0.2",
     "typescript-eslint": "8.73.0",
     "vite": "8.3.8",
     "vitest": "5.1.0"

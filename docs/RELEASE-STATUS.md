@@ -1,22 +1,125 @@
 # Release status
 
-## Current held source candidate (2026-12-13)
+## Current held source candidate (2026-12-14)
 
-- Candidate: `0.1.0-rc.12`. The chart `version`/`appVersion` and private dashboard package/lockfile versions now match the release candidate.
-- Status: HELD. This working tree has not passed hosted CI; no `rc.12` image, signed release, or packaged chart has been published.
-- Source baseline: commit `9c9823629b708667517c5edb9d7435cca811b8f7` on branch `codex/kuberight-rc12-readiness-20261213`. Later documentation-only acceptance updates do not change the candidate image or release status.
-- Docker Hub currently lists `0.1.0-rc.11` and `0.1.0-rc.11-debug` as the latest production/debug tags. Their digests are `sha256:5fa339def0c5bbd15171e06898e703a2016ed62c8cc3125e8dba4a8fe81d5ede` and `sha256:b2c678422be1e0fafb6252b0f28fd1e09c61fcf83040ca1784d9efb612514a6b`, respectively. [Docker Hub tags](https://hub.docker.com/r/mohankrishna999/kuberight/tags)
-- The GitHub tags endpoint currently lists source tags only through `v0.1.0-rc.5`, and the Releases endpoint is empty. [GitHub tags](https://github.com/krishnamanaiducloud/kuberight/tags) · [GitHub releases](https://github.com/krishnamanaiducloud/kuberight/releases)
-- The release workflow rejects a tag unless it matches both chart version fields. The source chart was `0.1.0-rc.8`; it now targets the already-held `0.1.0-rc.12` source candidate. No chart package history is available in GitHub Releases to establish a separately published chart successor.
-- Production readiness remains NOT ESTABLISHED; see [production readiness](PRODUCTION-READINESS.md). No publication was performed.
+- Candidate: `0.1.0-rc.12`; chart, app, and dashboard package versions are aligned.
+- Status: HELD pending the complete hosted validation run on the combined RC12 revision and the signed release pipeline. No RC12 image, chart package, GitHub release, or Artifact Hub listing is published yet.
+- RC11 remains the latest published image candidate; see the historical verification below. RC12 release notes and current production readiness evidence are in [production readiness](PRODUCTION-READINESS.md) and [validation evidence](VALIDATION-EVIDENCE.md).
+- Artifact Hub requires registering the chart's OCI repository after its first verified publication; the repository metadata template must use the new repository ID issued by Artifact Hub.
 
-The current release recommendation is **NO-GO for production**. Required open evidence includes reviewed hosted CI, live OpenShift deployment, external security assessment and network-boundary verification, representative Kubernetes accuracy/performance results, current-candidate database upgrade/rollback/restore rehearsal, and signing/attestation verification for published artifacts. The latest acceptance matrix is in [production readiness](PRODUCTION-READINESS.md); dated local command results are in [validation evidence](VALIDATION-EVIDENCE.md). Do not treat local builds, scans, or profile rendering as release publication evidence.
+- Candidate: `0.1.0-rc.11`, published from a local build (below); read-only, one application Deployment, built-in forecasting, no sign-in (like Goldilocks)
+- Status: release candidate; see [production readiness](PRODUCTION-READINESS.md) (87/100)
+- Previous releases: `0.1.0-rc.10` to `0.1.0-rc.6` (local builds, below) and `v0.1.0-rc.4` (release workflow, 2026-11-19)
+- The next release through the release workflow must be `0.1.0-rc.12` or later.
 
-## Historical `0.1.0-rc.8` image release (2026-11-20)
+## Published `0.1.0-rc.11` images (2026-11-21)
 
-`rc.8` was published from a local build (details below); it was read-only, one application Deployment, built-in forecasting, and no sign-in (like Goldilocks). At that time, the next release workflow version was expected to be `rc.9`; the Docker image stream has since progressed through `rc.11`. Historical notes below do not describe the current candidate.
+Built locally with Docker Buildx for linux/amd64 and linux/arm64 from `1c47433`, with SBOM and provenance attestations, and pushed to Docker Hub. The pushed platform digests equal the images that were scanned and tested on kind. No keyless signature (cosign is not installed on the build host), GitHub release, or tag.
 
-Built locally with Docker Buildx for linux/amd64 and linux/arm64 from `69997c2`, with SBOM and provenance attestations, and pushed to Docker Hub. Like `rc.6` and `rc.7`, the `rc.8` images have no keyless signature and no GitHub release or tag.
+| Image | Index digest |
+| --- | --- |
+| `mohankrishna999/kuberight:0.1.0-rc.11` | `sha256:5fa339def0c5bbd15171e06898e703a2016ed62c8cc3125e8dba4a8fe81d5ede` |
+| `mohankrishna999/kuberight:0.1.0-rc.11-debug` | `sha256:b2c678422be1e0fafb6252b0f28fd1e09c61fcf83040ca1784d9efb612514a6b` |
+
+What changed: workload metric attribution.
+
+- **The cause of "workload metric attribution is incomplete … attributes none of them to the current workload UID" on OpenShift.** The ownership query required `kube_pod_created` and `kube_replicaset_created` (`kube_job_created` for CronJobs). OpenShift's kube-state-metrics runs with `--metric-denylist=^kube_.+_created$`, so the join was empty for every workload while cAdvisor usage existed. Reproduced with the published `rc.10` image against a kube-state-metrics with OpenShift's exact arguments: `default/netshoot` failed with the reported error. `rc.11` attributes it.
+- **How ownership is now established.**
+  - `kube_pod_owner` ties each pod UID to its controller.
+  - The Kubernetes API ties a ReplicaSet or Job to the workload UID. `kube_replicaset_owner` or `kube_job_owner` covers revisions the API no longer keeps.
+  - The pod's creation time (`kube_pod_created`, or `kube_pod_start_time` where `*_created` is not exported) must not predate the workload object, so a deleted same-name workload is never mixed in.
+  - No `*_created` family is required, and pod names alone never prove ownership.
+- **Diagnostics.** `GET /api/v1/attribution` and the **Metric attribution** panel on a workload page show:
+  - the UID chain;
+  - every pod identity and why it was attributed, excluded, or not attributed;
+  - metric families, coverage, and eligibility.
+
+  Both are read-only and contain no credentials.
+- **Outcomes.** The Analyze dialog distinguishes:
+  - recommendation created, already right-sized, held, and unsupported;
+  - insufficient usage history and missing metrics;
+  - incomplete attribution and provider unavailable.
+
+  A workload younger than one step returns `insufficient_history`. A single sample no longer fails with "observation end must be after observation start".
+- **Forecasts** use the same UID-attributed history as recommendations. **Rollouts** are dated from API-verified ReplicaSets where `kube_replicaset_created` is absent.
+- **Usage charts** accept ranges from 1 minute to 365 days, or a custom start and end. Ranges are queried in UTC and shown in browser time, and a range that predates the available samples says so.
+- **No RBAC change.** The ClusterRole and manifests are unchanged apart from the version.
+
+Checks before the push:
+
+- **Regression tests.** The attribution replay runs every scenario against a real Prometheus twice, with upstream and with OpenShift kube-state-metrics series: 18 scenarios per profile, including `netshoot`, a delayed ReplicaSet owner, same-name namespaces, and partial ownership history. On `rc.10` code, 13 of the 14 original OpenShift-profile scenarios failed; the 14th expects a failure. A second regression test pins the single-sample fix.
+- **Unit and race tests.** Go race tests pass in 17 packages. The dashboard passes 74 unit tests and 58 browser tests on desktop and mobile.
+- **Scans.**
+  - Trivy 0.76.2 finds 0 HIGH or CRITICAL in all four platform images, the Go and npm dependencies, and the manifests.
+  - gitleaks finds no leaks in the tree or the history.
+  - Helm 4.3.1 lint passes, the rendered manifests are current, and they pass a server-side dry run.
+- **Release checks.** The favicon, URL-prefix, and Thanos simulation checks from earlier releases still pass on both images.
+- **On kind, against both a vanilla and an OpenShift-like monitoring stack, 31 of 31 checks pass for:**
+  - single-replica, multi-replica, and rolling-update Deployments;
+  - a same-name recreation;
+  - StatefulSet, DaemonSet, Job, and CronJob;
+  - a restarting container, pod replacement, and missing metrics;
+  - a 9.5-minute kube-state-metrics outage;
+  - same-name Deployments in two namespaces;
+  - CPU throttling and OOM kills.
+
+  Both pods ran 10 minutes with 0 restarts, 0 panics, and 0 query failures.
+
+Rollback: `helm upgrade kuberight charts/kuberight -n <namespace> --reuse-values --set image.tag=0.1.0-rc.10`, or apply the `deploy/manifests/` files from `dd20d9a` (`0.1.0-rc.10`). KubeRight stores no new data in this release, so rolling back needs no migration.
+
+## Published `0.1.0-rc.10` images (2026-11-20)
+
+Built locally with Docker Buildx for linux/amd64 and linux/arm64 from `142fb8c`, with SBOM and provenance attestations, and pushed to Docker Hub. No keyless signature, GitHub release, or tag.
+
+| Image | Index digest |
+| --- | --- |
+| `mohankrishna999/kuberight:0.1.0-rc.10` | `sha256:c74449664ef8d9d866b14a4e04bc040c7290d8a22285ff43ee9e23b2604e24a9` |
+| `mohankrishna999/kuberight:0.1.0-rc.10-debug` | `sha256:39a53c7f45c0492fa99e2627db38784dce7e3647794a70ab784041379df240f1` |
+
+What changed: Prometheus and Thanos queries.
+
+- **The cause of the "Prometheus request failed" errors on OpenShift.** A request that got no response lost its cause, so every TLS, DNS, connection, proxy, timeout, token, and cancellation failure looked the same. Two setups failed this way while a direct query worked:
+  - `prometheus.url` set by hand to `thanos-querier.openshift-monitoring.svc`, which got neither the ServiceAccount token nor the service CA;
+  - an `HTTPS_PROXY` in the pod without `.svc` in `NO_PROXY`, which sent Thanos requests to the proxy.
+- **Reproduced against `rc.9`.** Against a simulated Thanos Querier (TLS from a test service CA, bearer token required), the published `rc.9` image reported both setups only as "configured but not responding". `rc.10` connects in both.
+- **Fixes.**
+  - A configured OpenShift monitoring URL uses the projected ServiceAccount token, re-read as it rotates, and the service CA.
+  - `*.svc`, `*.cluster.local`, and loopback hosts bypass the HTTP proxy.
+  - Every failure is classified and logged without secrets.
+  - Prometheus and forecasting report their real state.
+  - `kuberight prometheus-check` diagnoses from inside the pod.
+- **Checks before the push.**
+  - Go race tests pass in 17 packages, including the new mock-server tests for each HTTP status, TLS, timeout, proxy, token rotation, and log contents.
+  - The dashboard passes its unit tests and 52 browser tests.
+  - Trivy 0.76.2 finds 0 HIGH or CRITICAL in all four platform images, and the pushed digests equal the scanned images.
+  - **Thanos simulation, both images.** With an explicit Thanos URL, a projected-style token and service CA, and a dead `HTTPS_PROXY`, the query succeeds. A wrong token gives `authentication_failed`, another CA gives `tls_error`, and an external host through a dead proxy gives `proxy_error`.
+  - **On kind.** `prometheus-check` in the pod: readiness and CPU queries succeed, and all 8 metric families are available. Integrations: Prometheus `connected`, Forecasting `ready`. No usage-query errors after the live browser tests. 0 restarts in 10 minutes.
+
+## Published `0.1.0-rc.9` images (2026-11-20)
+
+Built locally from `b81623b` for linux/amd64 and linux/arm64, with SBOM and provenance attestations.
+
+| Image | Index digest |
+| --- | --- |
+| `mohankrishna999/kuberight:0.1.0-rc.9` | `sha256:485892a3e6821c467aa4828f91b2db08fe50d21c7fa751a322c8a4a155f8c66b` |
+| `mohankrishna999/kuberight:0.1.0-rc.9-debug` | `sha256:e0eaaf4d798c41e8c717dace6fbfd409d25613de84ab5de3d37715156445b94e` |
+
+What changed:
+
+- **Branding.** An original KubeRight favicon set and mark, the "KubeRight | Kubernetes Resource Intelligence" title, and the manifest.
+- **Static files.** Explicit icon media types and cache headers, and 404 instead of the dashboard page for missing files.
+- **`basePath`.** Serves the dashboard under a URL prefix.
+
+Checks before the push:
+
+- Trivy found 0 HIGH or CRITICAL.
+- All 8 icon files return 200 with their media types in both images, through a reverse proxy at `/kuberight`, and through the kind Service.
+- The live browser tests passed at the root and under the prefix.
+- 0 restarts in 10 minutes.
+
+## Published `0.1.0-rc.8` images (2026-11-20)
+
+Built locally with Docker Buildx for linux/amd64 and linux/arm64 from `69997c2`, with SBOM and provenance attestations, and pushed to Docker Hub. Like `rc.6` and `rc.7`, they have no keyless signature and no GitHub release or tag; the next release through the workflow must be `rc.9`.
 
 | Image | Index digest |
 | --- | --- |
@@ -137,6 +240,6 @@ The immutable `v0.1.0-rc.5` tag is also retained as a failed release attempt. It
 
 ## Pending repository evidence
 
-- An all-green quality-gates run on `main` for the held `v0.1.0-rc.12` candidate.
-- A successful `v0.1.0-rc.12` release workflow, including keyless signatures and attestations for the published production/debug digests.
-- The packaged `kuberight-0.1.0-rc.12.tgz`, checksum, and Sigstore bundle attached to the GitHub prerelease and independently verified.
+- An all-green quality-gates run on `main` at `5c193ae` or later.
+- A release through the release workflow (`0.1.0-rc.11` or later, since `rc.6` to `rc.10` already exist on Docker Hub): keyless signatures and attestations on the published digests.
+- The packaged Helm chart, checksum, and Sigstore bundle attached to the GitHub prerelease.

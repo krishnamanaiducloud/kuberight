@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kuberight/kuberight/internal/config"
@@ -93,7 +94,11 @@ type Dependencies struct {
 }
 
 type apiServer struct {
-	config     config.Config
+	config config.Config
+	// coverage caches the metric-family probe for the status pages.
+	coverageMu sync.Mutex
+	coverage   []usage.MetricCoverage
+	coverageAt time.Time
 	access     AccessController
 	repository repository.Store
 	provider   CollectionProvider
@@ -200,6 +205,7 @@ func (server *apiServer) routes() (http.Handler, error) {
 	mux.HandleFunc("POST /api/v1/recommendations/{id}/pull-request", server.openPullRequest)
 	mux.HandleFunc("GET /api/v1/approvals", server.approvals)
 	mux.HandleFunc("GET /api/v1/metrics/history", server.metricsHistory)
+	mux.HandleFunc("GET /api/v1/attribution", server.attributionDiagnostics)
 	mux.HandleFunc("GET /api/v1/forecasts", server.forecastStatus)
 	mux.HandleFunc("POST /api/v1/forecasts", server.createForecast)
 	mux.HandleFunc("GET /api/v1/savings", server.savings)
@@ -240,7 +246,7 @@ func (server *apiServer) routes() (http.Handler, error) {
 		})
 	}
 	if cfg.WebRoot != "" {
-		spa, err := newSPAHandler(cfg.WebRoot)
+		spa, err := newSPAHandler(cfg.WebRoot, cfg.BasePath)
 		if err != nil {
 			return nil, err
 		}
@@ -258,6 +264,8 @@ func (server *apiServer) routes() (http.Handler, error) {
 	handler = withTelemetry(handler, logger, server.metrics)
 	handler = withSecurityHeaders(handler)
 	handler = withRequestID(handler)
+	// Outermost, so every layer sees the path without the URL prefix.
+	handler = withBasePath(handler, cfg.BasePath)
 	return handler, nil
 }
 

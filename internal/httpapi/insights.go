@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/kuberight/kuberight/internal/config"
 	"github.com/kuberight/kuberight/internal/forecast"
+	"github.com/kuberight/kuberight/internal/metrics"
 	"github.com/kuberight/kuberight/internal/repository"
 	"github.com/kuberight/kuberight/internal/usage"
 )
@@ -49,8 +51,7 @@ func (server *apiServer) metricsHistory(w http.ResponseWriter, r *http.Request) 
 		respondError(w, r, http.StatusBadRequest, "invalid_request", err.Error()+"; namespace, kind, workload, and container are required")
 		return
 	}
-	requestedWindow := r.URL.Query().Get("window")
-	window, err := parseDuration(requestedWindow, server.config.RecommendationWindow, time.Hour)
+	span, err := parseChartRange(r, server.config.RecommendationWindow, server.config.RecommendationStep, server.now())
 	if err != nil {
 		respondError(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -65,8 +66,8 @@ func (server *apiServer) metricsHistory(w http.ResponseWriter, r *http.Request) 
 		})
 		return
 	}
-	step := chartStep(window, server.config.RecommendationStep)
-	history, err := server.usage.History(r.Context(), subject, usage.Window{Duration: window, Step: step, End: server.now()})
+	step := span.step
+	history, err := server.usage.History(r.Context(), subject, span.window())
 	status := Availability{Available: true, Source: "prometheus"}
 	if errors.Is(err, usage.ErrNoData) {
 		status.Reason = "Prometheus returned no usage for this container in the requested window"
@@ -80,6 +81,7 @@ func (server *apiServer) metricsHistory(w http.ResponseWriter, r *http.Request) 
 		"status":     status,
 		"subject":    subject, "start": history.Start, "end": history.End, "step": step.String(),
 		"warnings": history.Warnings,
+		"range":    dataAvailability(span, history.CPU, history.Memory),
 	}
 	// Current settings let a chart overlay requests and limits; their
 	// absence is reported rather than treated as zero.
@@ -185,10 +187,33 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 		respondError(w, r, http.StatusServiceUnavailable, "integration_not_configured", "forecasting requires Prometheus usage history, which is not configured")
 		return
 	}
-	history, err := server.usage.History(r.Context(), subject, usage.Window{Duration: window, Step: step, End: server.now()})
+	// Forecasts consume the same UID-attributed history as recommendations,
+	// so a same-name predecessor's usage never shapes them. Pod-name history
+	// is only used by providers that cannot resolve workload identity.
+	var spec *WorkloadSpec
+	if resolver, ok := server.provider.(WorkloadResolver); ok && server.provider != nil {
+		if resolved, resolveErr := resolver.Workload(r.Context(), subject.Namespace, subject.Kind, subject.Workload); resolveErr == nil {
+			if _, found := resolved.Container(subject.Container); found {
+				spec = &resolved
+			}
+		}
+	}
+	queryWindow := usage.Window{Duration: window, Step: step, End: server.now().UTC().Truncate(time.Second)}
+	attribution := "pod-name"
+	var history usage.History
+	if exact, ok := server.usage.(attributedUsageSource); ok && spec != nil && spec.MetricIdentity != nil {
+		attribution = "workload-uid"
+		history, err = exact.HistoryForIdentity(r.Context(), subject, spec.MetricIdentity.ForContainer(subject.Container), queryWindow)
+	} else {
+		history, err = server.usage.History(r.Context(), subject, queryWindow)
+	}
 	if err != nil {
 		server.usageFailure(w, r, err)
 		return
+	}
+	attributionIssues := []string{}
+	if history.ReplicaCoverage != nil {
+		attributionIssues = append(attributionIssues, history.ReplicaCoverage.Issues...)
 	}
 	series := history.CPU
 	scale := 1000.0 // The engine forecasts CPU in cores.
@@ -212,12 +237,8 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 		timestamps[index] = point.Timestamp
 	}
 	seriesID := ""
-	if resolver, ok := server.provider.(WorkloadResolver); ok {
-		if spec, resolveErr := resolver.Workload(r.Context(), subject.Namespace, subject.Kind, subject.Workload); resolveErr == nil {
-			if _, found := spec.Container(subject.Container); found {
-				seriesID = forecastSeriesID(spec, subject.Container, request.Resource)
-			}
-		}
+	if spec != nil {
+		seriesID = forecastSeriesID(*spec, subject.Container, request.Resource)
 	}
 	response, err := server.forecaster.Forecast(r.Context(), forecast.Request{
 		Samples: samples, Timestamps: timestamps, Horizon: request.Horizon,
@@ -254,7 +275,8 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 		"subject": subject, "resource": request.Resource, "unit": series.Unit, "step": step.String(),
 		"history": series.Points, "historyQuality": series.Quality, "forecast": points,
 		"confidenceLevel": request.ConfidenceLevel, "diagnostics": diagnostics, "experimental": true,
-		"warning": "Forecasts are experimental and advisory; they never change recommendations or workloads.",
+		"warning":     "Forecasts are experimental and advisory; they never change recommendations or workloads.",
+		"attribution": map[string]any{"mode": attribution, "complete": len(attributionIssues) == 0, "issues": attributionIssues},
 	})
 }
 
@@ -553,15 +575,113 @@ type dependencyStatus struct {
 	Healthy    bool   `json:"healthy"`
 	Critical   bool   `json:"critical"`
 	Detail     string `json:"detail"`
+	// State names the condition for Prometheus and forecasting, such as
+	// connected, authentication_failed, or insufficient_data.
+	State string `json:"state,omitempty"`
+}
+
+// Prometheus integration states.
+const (
+	stateConnected      = "connected"
+	stateMetricsMissing = "connected_metrics_missing"
+	stateAuthentication = "authentication_failed"
+	stateAuthorization  = "authorization_denied"
+	stateQueryInvalid   = "query_invalid"
+	stateTimeout        = "timeout"
+	stateUnavailable    = "unavailable"
+	stateDisabled       = "disabled"
+	stateReady          = "ready"
+	stateNoHistory      = "insufficient_data"
+)
+
+// requiredMetrics are the metric families without which KubeRight cannot
+// recommend or forecast.
+var requiredMetrics = []string{"container_cpu_usage_seconds_total", "container_memory_working_set_bytes"}
+
+func prometheusState(kind metrics.FailureKind) string {
+	switch kind {
+	case metrics.FailureAuthentication, metrics.FailureCredentials:
+		return stateAuthentication
+	case metrics.FailureAuthorization:
+		return stateAuthorization
+	case metrics.FailureInvalidQuery:
+		return stateQueryInvalid
+	case metrics.FailureTimeout:
+		return stateTimeout
+	default:
+		return stateUnavailable
+	}
+}
+
+// describePrometheusFailure says what failed and where, without the token.
+func (server *apiServer) describePrometheusFailure(err error) string {
+	detail := "Prometheus did not answer"
+	if failure, ok := metrics.AsQueryError(err); ok {
+		detail = failure.Message
+		if failure.StatusCode != 0 {
+			detail = fmt.Sprintf("HTTP %d: %s", failure.StatusCode, failure.Message)
+		}
+		if failure.ViaProxy {
+			detail += "; the request went through the HTTP proxy"
+		}
+	}
+	if host := upstreamHost(server.config.PrometheusURL); host != "" {
+		detail += " (" + host + ")"
+	}
+	return detail
+}
+
+// cachedCoverage probes the metric families at most every 30 seconds, so
+// the overview and integration pages do not repeat the queries.
+func (server *apiServer) cachedCoverage(ctx context.Context) []usage.MetricCoverage {
+	reporter, ok := server.usage.(coverageReporter)
+	if !ok {
+		return nil
+	}
+	server.coverageMu.Lock()
+	defer server.coverageMu.Unlock()
+	if server.coverage != nil && server.now().Sub(server.coverageAt) < 30*time.Second {
+		return server.coverage
+	}
+	coverage := server.metricCoverage(ctx, reporter)
+	complete := true
+	for _, item := range coverage {
+		if item.State == usage.CoverageUnknown && item.Failure != "" {
+			complete = false
+		}
+	}
+	if complete {
+		server.coverage, server.coverageAt = coverage, server.now()
+	}
+	return coverage
+}
+
+// missingRequired lists required metric families Prometheus does not hold.
+func missingRequired(coverage []usage.MetricCoverage) []string {
+	missing := []string{}
+	for _, metric := range requiredMetrics {
+		for _, item := range coverage {
+			if item.Metric == metric && item.State == usage.CoverageUnavailable {
+				missing = append(missing, metric)
+			}
+		}
+	}
+	return missing
 }
 
 // dependencyStatuses checks every integration concurrently with a short
 // per-check timeout so a slow dependency cannot stall the caller.
 func (server *apiServer) dependencyStatuses(ctx context.Context) []dependencyStatus {
+	statuses, _ := server.dependencyStatusesWithCoverage(ctx)
+	return statuses
+}
+
+func (server *apiServer) dependencyStatusesWithCoverage(ctx context.Context) ([]dependencyStatus, []usage.MetricCoverage) {
 	type check struct {
 		status dependencyStatus
 		probe  readinessChecker
 		ready  string
+		err    error
 	}
 	checks := []check{
 		{status: dependencyStatus{Name: "Kubernetes inventory", Critical: true, Detail: "inventory provider is not configured"}, probe: server.provider, ready: "reading live workload inventory"},
@@ -585,6 +705,7 @@ func (server *apiServer) dependencyStatuses(ctx context.Context) []dependencySta
 			checkContext, cancel := context.WithTimeout(ctx, dependencyTimeout)
 			defer cancel()
 			if err := item.probe.Ready(checkContext); err != nil {
+				item.err = err
 				item.status.Detail = "configured but not responding"
 				return
 			}
@@ -593,6 +714,35 @@ func (server *apiServer) dependencyStatuses(ctx context.Context) []dependencySta
 		}()
 	}
 	wait.Wait()
+
+	// Prometheus is healthy only when an authenticated query succeeds and
+	// the metrics KubeRight needs are there; forecasting is ready only
+	// when that history exists, not merely because its code is loaded.
+	prometheus, forecasting := &checks[2].status, &checks[3].status
+	var coverage []usage.MetricCoverage
+	switch {
+	case !prometheus.Configured:
+		prometheus.State = stateDisabled
+	case checks[2].err != nil:
+		prometheus.State = prometheusState(metrics.FailureOf(checks[2].err))
+		prometheus.Detail = server.describePrometheusFailure(checks[2].err)
+	default:
+		prometheus.State = stateConnected
+		coverage = server.cachedCoverage(ctx)
+		if missing := missingRequired(coverage); len(missing) > 0 {
+			prometheus.Healthy, prometheus.State = false, stateMetricsMissing
+			prometheus.Detail = "connected, but these metrics are missing: " + strings.Join(missing, ", ")
+		}
+	}
+	if forecasting.Configured {
+		if prometheus.State == stateConnected {
+			forecasting.State = stateReady
+		} else {
+			forecasting.Healthy, forecasting.State = false, stateNoHistory
+			forecasting.Detail = "built-in engine " + forecast.EngineVersion + " is loaded, but there is no usage history to forecast from: Prometheus is " + strings.ReplaceAll(prometheus.State, "_", " ")
+		}
+	}
+
 	statuses := make([]dependencyStatus, 0, len(checks)+2)
 	for _, item := range checks {
 		statuses = append(statuses, item.status)
@@ -608,26 +758,19 @@ func (server *apiServer) dependencyStatuses(ctx context.Context) []dependencySta
 		server.optionalIntegration("Latency correlation", server.config.LatencyQuery != "", "application latency is correlated with resource signals", "KUBERIGHT_LATENCY_QUERY is not set"),
 		server.optionalIntegration("Recommendation metrics", server.config.ExportRecommendationMetrics, "recommendations are exported on /metrics for Grafana and other OpenMetrics tools", "KUBERIGHT_EXPORT_RECOMMENDATION_METRICS is not enabled"),
 	)
-	return statuses
+	return statuses, coverage
 }
 
 func (server *apiServer) integrations(w http.ResponseWriter, r *http.Request) {
 	if !server.authorize(w, r, AccessAttributes{Verb: "list", Resource: "integrations"}) {
 		return
 	}
-	var (
-		wait     sync.WaitGroup
-		coverage []usage.MetricCoverage
-	)
-	if reporter, ok := server.usage.(coverageReporter); ok {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
-			coverage = server.metricCoverage(r.Context(), reporter)
-		}()
+	items, coverage := server.dependencyStatusesWithCoverage(r.Context())
+	if coverage == nil {
+		// Prometheus did not answer, so coverage is unknown; still list the
+		// families so each one shows why.
+		coverage = server.cachedCoverage(r.Context())
 	}
-	items := server.dependencyStatuses(r.Context())
-	wait.Wait()
 	body := map[string]any{
 		"items": items, "pagination": map[string]int{"page": 1, "pageSize": len(items), "total": len(items)},
 		"status": Availability{Available: true, Source: "runtime_configuration"},

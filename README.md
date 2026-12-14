@@ -1,3 +1,5 @@
+<img src="web/public/favicon.svg" alt="KubeRight logo" width="72" height="72">
+
 # KubeRight
 
 KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a single Go service that serves the API, the React dashboard, recommendations, diagnostics, and a built-in forecasting engine, installed with a Helm chart or standalone manifests. It needs only an existing Prometheus.
@@ -377,6 +379,19 @@ Then browse to `http://127.0.0.1:8080/`. Every request is served as the anonymou
 - **What KubeRight can see is decided by its ServiceAccount.** `rbac.scope=namespace` (the default) shows one namespace; `rbac.scope=cluster` shows every namespace.
 - **Upgrades from releases with sign-in.** The `auth`, `approvals`, and `rbac.authReviews` values are accepted and ignored, and the `KUBERIGHT_AUTH_MODE`, `KUBERIGHT_API_TOKEN`, `KUBERIGHT_OIDC_*`, `KUBERIGHT_TOKEN_AUDIENCE`, and `KUBERIGHT_REQUIRE_DISTINCT_APPROVER` settings are logged at startup as removed. The oauth-proxy and oauth2-proxy sidecars, the cookie-secret init container, and the TokenReview and SubjectAccessReview RBAC are no longer rendered.
 
+### Serving under a URL prefix
+
+To share a host with other tools, set `basePath` (`KUBERIGHT_BASE_PATH`), for example `/kuberight`, and route that path to KubeRight without rewriting it:
+
+- **Ingress:** set the host's path to `/kuberight` with `pathType: Prefix`.
+- **OpenShift Route:** the chart sets the Route's `path` from `basePath`.
+
+The dashboard, API, icons, and manifest are then served under `/kuberight/`, and `/kuberight` redirects there. KubeRight writes the prefix into the page's `<base href>`, so every asset URL is relative to it. A proxy that strips the prefix also works, because unprefixed paths are still served, and the probes keep using `/healthz` and `/readyz`.
+
+### Browser icons
+
+The dashboard ships its own icon set: `favicon.ico` (16, 32, and 48 px), 16 and 32 px PNGs, `favicon.svg`, a 180 px Apple touch icon, 192 and 512 px Android icons, and `site.webmanifest`. They are served with their own media types, and cached for an hour, so a new icon shows after a cache refresh. Content-hashed scripts and styles under `/assets/` are cached for a year. A request for a missing file, such as an icon size that does not exist, gets a 404 rather than the dashboard page. To change the mark, edit `web/public/favicon.svg` and run `npm run brand:assets` in `web/`.
+
 ## Data safety
 
 - **Upgrades:** every schema version since the first is upgraded to the current one with data in place, and every down migration is applied in reverse and re-applied, in the PostgreSQL test suite.
@@ -458,6 +473,66 @@ These were functional runs on a small cluster. Accuracy is evaluated separately,
 2. Open **Fleet operations**. A default scan runs at startup and every 6 hours (`defaultScanInterval`). A failed scan shows its error there.
 3. A recommendation with the verdict `insufficient_data` names what is missing: usually too little history, replicas without metrics, or a recent restart or rollout. KubeRight holds advice rather than guessing.
 4. A namespace-scoped install sees only its own namespace. Use the cluster-wide manifest or `rbac.scope=cluster` to see every namespace.
+
+**Prometheus unavailable?** The Integrations page names the state:
+
+| State | Meaning |
+| --- | --- |
+| `authentication_failed` | HTTP 401: the token was missing or rejected, or the token file could not be read. |
+| `authorization_denied` | HTTP 403: the ServiceAccount lacks the monitoring role. |
+| `query_invalid` | Prometheus rejected the PromQL. |
+| `timeout` | No answer in time. |
+| `unavailable` | A TLS, DNS, connection, or proxy failure. The detail says which. |
+| `connected_metrics_missing` | Prometheus answered, but the CPU or memory series are absent. |
+
+Each failed query is also logged once, as `Prometheus query failed`, with:
+
+- the request ID and the query name, such as `hotspot.1`;
+- the endpoint host, method, HTTP status, and Prometheus `errorType`;
+- a failure kind and the duration;
+- whether it was a timeout or an authentication failure, and whether it went through a proxy.
+
+The log never includes the token or the PromQL. A browser that navigates away cancels its queries; that is logged at debug level, not as a failure.
+
+To test Prometheus with the pod's own identity, network path, and settings, run the check inside the pod. The production image has no shell, but the binary runs directly:
+
+```sh
+oc -n kuberight exec deploy/kuberight -- /app/kuberight prometheus-check
+```
+
+It prints, as JSON:
+
+- the endpoint, whether a token and CA bundle are used, and whether a proxy is in the path;
+- the outcome of a readiness query and a real CPU usage query;
+- every metric family's coverage.
+
+A token is never printed. It exits 0 when Prometheus answered. On OpenShift:
+
+- KubeRight uses the pod's projected ServiceAccount token (re-read as it rotates) and the service CA, whether Thanos Querier is discovered or `prometheus.url` names `thanos-querier.openshift-monitoring.svc`.
+- Requests to `*.svc` and `*.cluster.local` hosts never go through an `HTTP_PROXY` or `HTTPS_PROXY`.
+- TLS verification is always on.
+
+**"Workload metric attribution is incomplete"?** KubeRight only sizes a container from usage it can prove belongs to the current workload. It never matches on pod-name prefixes alone:
+
+1. `kube_pod_owner` ties each pod UID to its controller.
+2. The Kubernetes API ties that ReplicaSet or Job to the workload UID. `kube_replicaset_owner` or `kube_job_owner` covers revisions the API no longer keeps.
+3. The pod's creation time must not predate the workload object, so a deleted workload with the same name is never mixed in. It comes from `kube_pod_created`, or from `kube_pod_start_time` on OpenShift, whose kube-state-metrics drops every `*_created` family.
+
+Open a workload, choose a container, and expand **Metric attribution**, or call the same read-only endpoint:
+
+```sh
+curl "http://localhost:8080/api/v1/attribution?namespace=default&kind=Deployment&workload=netshoot&container=netshoot&window=168h"
+```
+
+It shows:
+
+- the UID chain;
+- every pod identity with usage, and why it was or was not attributed;
+- which metric families are present;
+- replica-time coverage;
+- whether a recommendation can be calculated.
+
+The Analyze dialog reports each container as one of: recommendation created, already right-sized, held, insufficient usage history, missing metrics, incomplete workload attribution, provider unavailable, or unsupported.
 
 **No forecast?** A forecast needs at least 48 samples with no gap longer than three steps, and no fewer samples than the horizon. That is 48 hours for hourly forecasts and 48 days for 30- and 90-day forecasts. The error says how many samples exist. On OpenShift, platform Prometheus keeps 15 days by default.
 

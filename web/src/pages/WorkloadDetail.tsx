@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router-dom'
 import {
-  Alert, Box, Button, Card, CardContent, Chip, MenuItem, Skeleton, Stack, Tab, Table, TableBody, TableCell,
-  TableContainer, TableHead, TableRow, Tabs, TextField, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, Skeleton, Stack, Tab, Table, TableBody, TableCell,
+  TableContainer, TableHead, TableRow, Tabs, Typography,
 } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import AutoFixHighOutlined from '@mui/icons-material/AutoFixHighOutlined'
@@ -11,13 +11,15 @@ import InsightsOutlined from '@mui/icons-material/InsightsOutlined'
 import PlaylistPlayOutlined from '@mui/icons-material/PlaylistPlayOutlined'
 import { api, type ApiRecord, type CollectionEnvelope, type RecommendationRecord, type Subject, type WorkloadRecord } from '../api'
 import { AnalyzeDialog } from '../components/AnalyzeDialog'
+import { AttributionPanel } from '../components/AttributionPanel'
+import { TimeRangePicker } from '../components/TimeRangePicker'
 import { GenerateDialog } from '../components/GenerateDialog'
 import { RecommendationDrawer } from '../components/RecommendationDrawer'
 import { EvidenceStatusChip } from '../components/RecommendationEvidence'
 import { RequestAlert } from '../components/RequestAlert'
 import { SignalsPanel } from '../components/SignalsPanel'
 import { formatBytes, formatDate, formatMillicores, formatPercent } from '../format'
-import { usageWindows } from '../usageWindows'
+import { analysisWindow, customRangeError, rangePresets, type CustomRange } from '../timeRange'
 
 type WorkloadDetailRecord = WorkloadRecord & { desiredReplicas?: number; readyReplicas?: number; health?: string; cluster?: string }
 
@@ -33,7 +35,10 @@ export function WorkloadDetail() {
   const { namespace = '', kind = '', name = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedWindow = searchParams.get('window') ?? '24h'
-  const usageWindow = usageWindows.some((option) => option.value === requestedWindow) ? requestedWindow : '24h'
+  const usageWindow = rangePresets.some((option) => option.value === requestedWindow) ? requestedWindow : '24h'
+  const from = searchParams.get('from')
+  const to = searchParams.get('to')
+  const custom: CustomRange | undefined = from && to && !customRangeError({ start: from, end: to }) ? { start: from, end: to } : undefined
   const container = searchParams.get('container') ?? undefined
   const [generateFor, setGenerateFor] = useState<Subject>()
   const [analyzeOpen, setAnalyzeOpen] = useState(false)
@@ -67,18 +72,32 @@ export function WorkloadDetail() {
     setSearchParams((current) => {
       const next = new URLSearchParams(current)
       next.set(key, value)
+      if (key === 'window') {
+        next.delete('from')
+        next.delete('to')
+      }
       return next
     }, { replace: true })
   }
+  const updateRange = (range: CustomRange) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      next.delete('window')
+      next.set('from', range.start)
+      next.set('to', range.end)
+      return next
+    }, { replace: true })
+  }
+  const analysis = analysisWindow(usageWindow, custom)
 
   return (
     <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1500, mx: 'auto' }}>
       <Button component={RouterLink} to={`/workloads?namespace=${encodeURIComponent(namespace)}`} startIcon={<ArrowBackIcon />} size="small" sx={{ mb: 1 }}>Workloads</Button>
-      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" gap={2} sx={{ mb: 3 }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} sx={{ justifyContent: 'space-between', gap: 2, mb: 3 }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="overline" color="primary.main">{kind.toUpperCase()}</Typography>
           <Typography variant="h3" component="h1" sx={{ fontSize: { xs: '2.125rem', sm: '3rem' }, overflowWrap: 'anywhere' }}>{name}</Typography>
-          <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
+          <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
             <Typography color="text.secondary">{namespace}</Typography>
             {workload && <Chip size="small" variant="outlined" label={`${workload.readyReplicas ?? 0}/${workload.desiredReplicas ?? 0} ready`} color={workload.health === 'healthy' ? 'success' : 'warning'} />}
             {relatedAutoscalers.map((item) => (
@@ -86,7 +105,7 @@ export function WorkloadDetail() {
             ))}
           </Stack>
         </Box>
-        <Stack direction="row" gap={1} alignItems="flex-start" flexWrap="wrap">
+        <Stack direction="row" sx={{ gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <Button variant="contained" startIcon={<PlaylistPlayOutlined />} disabled={!workload || containers.length === 0} onClick={() => setAnalyzeOpen(true)}>Analyze all containers</Button>
         </Stack>
       </Stack>
@@ -125,7 +144,7 @@ export function WorkloadDetail() {
                         <TableCell align="right">{item.memoryLimitBytes ? formatBytes(item.memoryLimitBytes) : 'unset'}</TableCell>
                         <TableCell>
                           {advice ? (
-                            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+                            <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                               <Typography variant="body2">CPU {formatMillicores(advice.cpuRequestMilli)} ({delta(advice.currentCpuRequestMilli, advice.cpuRequestMilli)})</Typography>
                               <Typography variant="body2">· Memory {formatBytes(advice.memoryRequestBytes)} ({delta(advice.currentMemoryRequestBytes, advice.memoryRequestBytes)})</Typography>
                               <EvidenceStatusChip record={advice} />
@@ -150,21 +169,20 @@ export function WorkloadDetail() {
 
       {activeContainer && (
         <Box sx={{ mb: 2 }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} gap={1} sx={{ mb: 1.5 }}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' }, gap: 1, mb: 1.5 }}>
             <Tabs value={activeContainer} onChange={(_, next) => updateView('container', next)} variant="scrollable" allowScrollButtonsMobile aria-label="Container usage">
               {containers.map((item) => <Tab key={item.name} value={item.name} label={item.name} />)}
             </Tabs>
-            <Stack direction="row" gap={1} alignItems="center">
-              <Button size="small" variant="outlined" startIcon={<InsightsOutlined />} component={RouterLink}
-                to={`/correlation?${new URLSearchParams({ ...subject(activeContainer), window: usageWindow === '6h' ? '24h' : usageWindow })}`}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: 1, alignItems: { xs: 'stretch', sm: 'flex-start' } }}>
+              <Button size="small" variant="outlined" startIcon={<InsightsOutlined />} component={RouterLink} sx={{ mt: { sm: 0.5 } }}
+                to={`/correlation?${new URLSearchParams({ ...subject(activeContainer), window: analysis })}`}>
                 Correlation analysis
               </Button>
-              <TextField select size="small" label="Window" value={usageWindow} onChange={(event) => updateView('window', event.target.value)} sx={{ minWidth: 140 }}>
-                {usageWindows.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
-              </TextField>
+              <TimeRangePicker preset={usageWindow} custom={custom} onPreset={(value) => updateView('window', value)} onCustom={updateRange} />
             </Stack>
           </Stack>
-          <SignalsPanel subject={subject(activeContainer)} usageWindow={usageWindow} />
+          <AttributionPanel subject={subject(activeContainer)} usageWindow={analysis} />
+          <SignalsPanel subject={subject(activeContainer)} usageWindow={usageWindow} range={custom} />
         </Box>
       )}
 
