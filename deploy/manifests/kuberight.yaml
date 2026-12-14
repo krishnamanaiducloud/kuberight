@@ -195,7 +195,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: kuberight
-          image: "mohankrishna999/kuberight:0.1.0-rc.12"
+          image: "docker.io/mohankrishna999/kuberight:0.1.0-rc.12"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -203,6 +203,8 @@ spec:
               drop:
               - ALL
             readOnlyRootFilesystem: true
+            runAsGroup: 65532
+            runAsUser: 65532
           ports:
             - name: http
               containerPort: 8080

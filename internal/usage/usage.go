@@ -158,12 +158,17 @@ type Events struct {
 	Available bool  `json:"available"`
 	Restarts  int64 `json:"restarts"`
 	OOMKills  int64 `json:"oomKills"`
+	// OOMAvailable is false when restart evidence exists but the timestamped
+	// termination reason needed to classify those restarts is missing.
+	OOMAvailable bool `json:"oomAvailable"`
 	// ThrottlingAvailable is false when the container has no CPU limit (no
 	// CFS quota) or cAdvisor throttling series are absent.
 	ThrottlingAvailable bool    `json:"throttlingAvailable"`
 	ThrottlingRatio     float64 `json:"throttlingRatio"`
 	// ThrottlingPeakRatio is the P95 of per-interval throttling over the window.
-	ThrottlingPeakRatio float64 `json:"throttlingPeakRatio"`
+	ThrottlingPeakRatio     float64 `json:"throttlingPeakRatio"`
+	CPUPressureAvailable    bool    `json:"cpuPressureAvailable"`
+	MemoryPressureAvailable bool    `json:"memoryPressureAvailable"`
 	// PressureAvailable is true when the kubelet exports pressure stall
 	// information. The ratios are the largest across replicas: the mean and
 	// P95 share of time spent waiting for CPU, and the P95 share spent
@@ -232,11 +237,12 @@ func RecommendationQueryFingerprint(subject Subject, window Window) string {
 	lookback := promDuration(window.Duration)
 	selector := subject.selector()
 	parts := []string{
-		"kuberight-recommendation-queries/v1",
+		"kuberight-recommendation-queries/v2",
 		CPUExpression(subject, window.Step),
 		MemoryExpression(subject, window.Step),
 		"sum(increase(kube_pod_container_status_restarts_total{" + selector + "}[" + lookback + "]))",
-		"sum(max_over_time(kube_pod_container_status_last_terminated_reason{" + selector + `,reason="OOMKilled"}[` + lookback + "]))",
+		OOMExpression(subject, window),
+		TerminatedExpression(subject, window),
 		ThrottlingExpression(subject, window.Duration),
 		ThrottlingPeakExpression(subject, window.Duration, window.Step),
 		strconv.FormatInt(start.Unix(), 10),
@@ -245,6 +251,57 @@ func RecommendationQueryFingerprint(subject Subject, window Window) string {
 	}
 	digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(digest[:])
+}
+
+// OOMExpression counts containers whose latest termination was OOMKilled and
+// whose termination timestamp falls inside the observation window. The
+// reason gauge is persistent, so it must not be treated as a windowed event
+// by itself. This counts affected containers, not every repeated kill within
+// one container's window; kube-state-metrics only retains the last reason.
+func OOMExpression(subject Subject, window Window) string {
+	start, end := eventWindow(window)
+	selector := subject.selector()
+	labels := "namespace, pod, container"
+	reason := "max by (" + labels + ") (kube_pod_container_status_last_terminated_reason{" + selector + `,reason="OOMKilled"})`
+	terminated := "max by (" + labels + ") (kube_pod_container_status_last_terminated_timestamp{" + selector + "})"
+	return recentTerminationExpression(reason, terminated, labels, start, end)
+}
+
+// TerminatedExpression provides window-bounded evidence for any last
+// termination reason. It lets callers distinguish a measured non-OOM
+// termination from unavailable OOM evidence when a restart occurred.
+func TerminatedExpression(subject Subject, window Window) string {
+	start, end := eventWindow(window)
+	selector := subject.selector()
+	labels := "namespace, pod, container"
+	reason := "max by (" + labels + ") (kube_pod_container_status_last_terminated_reason{" + selector + "})"
+	terminated := "max by (" + labels + ") (kube_pod_container_status_last_terminated_timestamp{" + selector + "})"
+	return recentTerminationExpression(reason, terminated, labels, start, end)
+}
+
+func eventWindow(window Window) (int64, time.Time) {
+	end := window.End
+	if end.IsZero() {
+		end = time.Now()
+	}
+	end = end.UTC().Truncate(time.Second)
+	return end.Add(-window.Duration).Unix(), end
+}
+
+func recentTerminationExpression(reason, terminated, labels string, start int64, end time.Time) string {
+	return "sum(" + reason + " and on (" + labels + ") (" + terminated + " >= " + strconv.FormatInt(start, 10) + " and " + terminated + " <= " + strconv.FormatInt(end.Unix(), 10) + "))"
+}
+
+// OOMEventsExpression returns a range-query expression that only marks an
+// OOM termination at the evaluation step containing its timestamp. This
+// prevents a persistent last-terminated-reason gauge from producing an OOM
+// at every subsequent scrape.
+func OOMEventsExpression(subject Subject, step time.Duration) string {
+	selector := subject.selector()
+	labels := "namespace, pod, container"
+	reason := "max by (" + labels + ") (kube_pod_container_status_last_terminated_reason{" + selector + `,reason="OOMKilled"})`
+	terminated := "max by (" + labels + ") (kube_pod_container_status_last_terminated_timestamp{" + selector + "})"
+	return "sum((" + reason + " == 1) and on (" + labels + ") (" + terminated + " >= time() - " + promDuration(step) + ") and on (" + labels + ") (" + terminated + " <= time()))"
 }
 
 // History reads CPU and memory usage concurrently.
@@ -329,7 +386,12 @@ func (source *Source) Events(ctx context.Context, subject Subject, window Window
 	if err != nil {
 		return Events{}, fmt.Errorf("restart query: %w", err)
 	}
-	oom, oomFound, err := source.instant(ctx, "sum(max_over_time(kube_pod_container_status_last_terminated_reason{"+subject.selector()+`,reason="OOMKilled"}[`+lookback+"]))", end)
+	terminationWindow := Window{Duration: window.Duration, End: end}
+	_, terminatedFound, err := source.instant(ctx, TerminatedExpression(subject, terminationWindow), end)
+	if err != nil {
+		return Events{}, fmt.Errorf("termination query: %w", err)
+	}
+	oom, oomFound, err := source.instant(ctx, OOMExpression(subject, terminationWindow), end)
 	if err != nil {
 		return Events{}, fmt.Errorf("OOM query: %w", err)
 	}
@@ -337,8 +399,10 @@ func (source *Source) Events(ctx context.Context, subject Subject, window Window
 	if restartsFound {
 		events.Restarts = int64(math.Round(math.Max(restarts, 0)))
 	}
+	events.OOMAvailable = restartsFound && (events.Restarts == 0 || terminatedFound)
 	if oomFound {
 		events.OOMKills = int64(math.Round(math.Max(oom, 0)))
+		events.OOMAvailable = true
 	}
 	// A zero denominator yields NaN, which normalization drops, so a container
 	// without CFS periods reports throttling as unavailable rather than zero.

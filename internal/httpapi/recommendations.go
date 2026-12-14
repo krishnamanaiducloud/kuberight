@@ -507,14 +507,13 @@ func (server *apiServer) collectEvidence(ctx context.Context, subject usage.Subj
 	if err != nil {
 		server.logger.Warn("restart and OOM query failed", "request_id", requestIDFromContext(ctx), "error", err)
 		evidence.warnings = append(evidence.warnings, "restart and OOM history could not be read; review container events before applying")
-		if exactAttribution {
-			eventQualityIssues = append(eventQualityIssues, "per-replica restart and OOM history could not be verified")
-		}
+		eventQualityIssues = append(eventQualityIssues, "restart and OOM history could not be verified")
 	} else if !evidence.events.Available {
 		evidence.warnings = append(evidence.warnings, "restart and OOM history is unavailable because kube-state-metrics series were not found")
-		if exactAttribution {
-			eventQualityIssues = append(eventQualityIssues, "per-replica restart and OOM history is unavailable")
-		}
+		eventQualityIssues = append(eventQualityIssues, "restart and OOM history is unavailable")
+	} else if !evidence.events.OOMAvailable {
+		evidence.warnings = append(evidence.warnings, "some restart events could not be classified because timestamped termination-reason metrics are unavailable")
+		eventQualityIssues = append(eventQualityIssues, "OOM history could not be verified for containers that restarted")
 	}
 	events := evidence.events
 	if events.ThrottlingAvailable && events.ThrottlingRatio == 0 {
@@ -564,10 +563,14 @@ func (server *apiServer) collectEvidence(ctx context.Context, subject usage.Subj
 		SampleIntervalSeconds:           int64(queryWindow.Step / time.Second),
 		ObservedContainerRestarts:       events.Restarts,
 		ObservedOOMKills:                events.OOMKills,
+		ObservedOOMAvailable:            events.OOMAvailable,
+		ObservedCPUThrottlingAvailable:  events.ThrottlingAvailable,
 		ObservedCPUThrottlingRatio:      events.ThrottlingRatio,
 		ObservedCPUThrottlingPeakRatio:  events.ThrottlingPeakRatio,
 		ObservedCPUPressureRatio:        events.CPUPressureRatio,
 		ObservedCPUPressurePeakRatio:    events.CPUPressurePeakRatio,
+		ObservedCPUPressureAvailable:    events.CPUPressureAvailable,
+		ObservedMemoryPressureAvailable: events.MemoryPressureAvailable,
 		ObservedMemoryPressurePeakRatio: events.MemoryPressurePeakRatio,
 		SamplesStartTime:                firstSampleTime(history.CPU),
 		Replicas:                        spec.Replicas,

@@ -1819,6 +1819,10 @@ components:
         observedOomKills:
           type: integer
           minimum: 0
+        observedOomAvailable:
+          type: boolean
+          description: Whether timestamped termination reasons were available to classify restarts.
+        observedCpuThrottlingAvailable: { type: boolean, description: Whether CFS throttling counters were present; false does not mean zero throttling. }
         replicas:
           type: integer
           minimum: 0
@@ -1839,11 +1843,13 @@ components:
           minimum: 0
           maximum: 1
           description: Mean share of time tasks waited for CPU (PSI). At 5% or more CPU is not reduced; at 20% or more the CPU request is raised 25%.
+        observedCpuPressureAvailable: { type: boolean, description: Whether CPU PSI series were measured. }
         observedCpuPressurePeakRatio:
           type: number
           minimum: 0
           maximum: 1
           description: P95 per-interval CPU pressure. At 10% or more CPU is not reduced.
+        observedMemoryPressureAvailable: { type: boolean, description: Whether memory PSI series were measured; false does not mean zero pressure. }
         observedMemoryPressurePeakRatio:
           type: number
           minimum: 0
@@ -2046,7 +2052,7 @@ components:
         change is offered, and `no_change` means the container is already
         within the minimum meaningful change. All are returned with HTTP 200
         like any result.
-      required: [status, statusReasons, riskScore, current, recommended, safetyMargins, seasonality, validation, outOfSample, qos, checks, autoscaling, expectedSavings, validFor, validForSeconds, explanation]
+      required: [status, statusReasons, riskScore, current, recommended, safetyMargins, seasonality, validation, outOfSample, qos, checks, autoscaling, memoryRisk, expectedSavings, validFor, validForSeconds, explanation]
       properties:
         status:
           type: string
@@ -2088,11 +2094,55 @@ components:
           $ref: "#/components/schemas/WorkloadTotals"
         forecast:
           $ref: "#/components/schemas/DemandForecast"
+        memoryRisk:
+          $ref: "#/components/schemas/MemoryRisk"
         expectedSavings:
           $ref: "#/components/schemas/ExpectedSavings"
         validFor: { type: string }
         validForSeconds: { type: integer, minimum: 0 }
         explanation:
+          type: array
+          items: { type: string }
+
+    MemoryRisk:
+      type: object
+      additionalProperties: false
+      description: |
+        Conservative workload-level interpretation of attributed memory
+        working-set samples. A trend can raise suspicion but cannot confirm a
+        memory leak. Time-to-limit is a linear extrapolation, not an OOM time
+        guarantee; its approximate slope range is not a calibrated forecast.
+      required: [growthClassification, growthConfidence, growthSeverity, growthBytesPerDay, growthPercentPerDay, trendRSquared, observationSeconds, oomKills, oomHistoryAvailable, memoryPressureAvailable, memoryPressurePeakRatio, limitStatus, limitConfidence, limitSeverity, currentBytes, peakBytes, limitBytes, headroomBytes, supportingEvidence, contradictoryEvidence, limitations]
+      properties:
+        growthClassification: { type: string, enum: [insufficient_data, stable_or_unconfirmed, suspicious_growth] }
+        growthConfidence: { type: string, enum: [low, medium, high], description: Confidence in the trend signal only, not in a leak diagnosis. }
+        growthSeverity: { type: string, enum: [unknown, info, warning] }
+        growthBytesPerDay: { type: number }
+        growthPercentPerDay: { type: number }
+        trendRSquared: { type: number, minimum: 0, maximum: 1 }
+        observationSeconds: { type: integer, minimum: 0 }
+        oomKills: { type: integer, minimum: 0 }
+        oomHistoryAvailable: { type: boolean }
+        memoryPressureAvailable: { type: boolean, description: False means the metric was unavailable, not that memory pressure was zero. }
+        memoryPressurePeakRatio: { type: number, minimum: 0, maximum: 1 }
+        limitStatus: { type: string, enum: [no_limit_configured, insufficient_data, sample_at_or_above_limit, oom_observed, no_significant_growth, history_discontinuous, growth_uncertainty_too_high, estimated_linear_crossing] }
+        limitConfidence: { type: string, enum: [low, medium, high] }
+        limitSeverity: { type: string, enum: [unknown, low, medium, high, critical] }
+        currentBytes: { type: number, minimum: 0, description: Latest attributed working-set sample. }
+        peakBytes: { type: number, minimum: 0, description: Maximum attributed working-set sample in the window. }
+        limitBytes: { type: integer, minimum: 0 }
+        headroomBytes: { type: number, minimum: 0 }
+        timeToLimitSeconds: { type: integer, minimum: 0, description: Present only when a sustained positive linear trend has a positive approximate lower slope bound. }
+        fastBoundSeconds: { type: integer, minimum: 0, description: Approximate crossing time using the upper OLS slope bound. }
+        slowBoundSeconds: { type: integer, minimum: 0, description: Approximate crossing time using the lower OLS slope bound. }
+        model: { type: string, enum: [linear_working_set_trend] }
+        supportingEvidence:
+          type: array
+          items: { type: string }
+        contradictoryEvidence:
+          type: array
+          items: { type: string }
+        limitations:
           type: array
           items: { type: string }
 
@@ -2628,6 +2678,9 @@ components:
         risk:
           $ref: "#/components/schemas/Level"
         burstable: { type: boolean }
+        cpuThrottlingAvailable:
+          type: boolean
+          description: True when throttling counters were measured; false or absent means unavailable, not zero throttling.
         cpuThrottlingRatio: { type: number, minimum: 0, maximum: 1 }
         cpuThrottlingPeakRatio:
           type: number
@@ -2639,7 +2692,9 @@ components:
           minimum: 0
           maximum: 1
           description: Mean share of time tasks waited for CPU (PSI). Low usage with high pressure is saturation, not spare capacity.
+        cpuPressureAvailable: { type: boolean, description: True when CPU PSI series were measured. }
         cpuPressurePeakRatio: { type: number, minimum: 0, maximum: 1 }
+        memoryPressureAvailable: { type: boolean, description: True when memory PSI series were measured. }
         memoryPressurePeakRatio: { type: number, minimum: 0, maximum: 1 }
         cpuLimitPinned:
           type: boolean
@@ -2784,13 +2839,19 @@ components:
         events:
           type: object
           additionalProperties: false
-          required: [available, restarts, oomKills, throttlingAvailable, throttlingRatio, throttlingPeakRatio]
+          required: [available, restarts, oomKills, oomAvailable, throttlingAvailable, throttlingRatio, throttlingPeakRatio]
           properties:
             available:
               type: boolean
-              description: Whether kube-state-metrics restart and OOM series were found.
+              description: Whether kube-state-metrics restart counter series were found.
             restarts: { type: integer, minimum: 0 }
-            oomKills: { type: integer, minimum: 0 }
+            oomKills:
+              type: integer
+              minimum: 0
+              description: Containers whose latest termination was OOMKilled inside the window; repeated kills in one container are not counted individually.
+            oomAvailable:
+              type: boolean
+              description: False when restarts occurred but timestamped termination-reason evidence was unavailable.
             throttlingAvailable:
               type: boolean
               description: False when the container has no CPU limit or throttling series are absent.
@@ -2798,7 +2859,9 @@ components:
             throttlingPeakRatio: { type: number, minimum: 0, maximum: 1 }
             pressureAvailable:
               type: boolean
-              description: Whether cAdvisor exported pressure stall (PSI) series, which needs cgroup v2 and Kubernetes 1.34 or later.
+              description: Backward-compatible aggregate availability for either CPU or memory PSI.
+            cpuPressureAvailable: { type: boolean, description: Whether CPU PSI series were measured. }
+            memoryPressureAvailable: { type: boolean, description: Whether memory PSI series were measured. }
             cpuPressureRatio:
               type: number
               minimum: 0
@@ -2827,9 +2890,12 @@ components:
         uid: { type: string }
         restarts: { type: integer, minimum: 0 }
         oomKills: { type: integer, minimum: 0 }
+        oomAvailable: { type: boolean, description: Whether timestamped termination-reason evidence was available to classify restarts. }
         throttlingAvailable: { type: boolean }
         throttlingRatio: { type: number, minimum: 0, maximum: 1 }
         throttlingPeakRatio: { type: number, minimum: 0, maximum: 1 }
+        cpuPressureAvailable: { type: boolean }
+        memoryPressureAvailable: { type: boolean }
         cpuPressureRatio: { type: number, minimum: 0, maximum: 1 }
         cpuPressurePeakRatio: { type: number, minimum: 0, maximum: 1 }
         memoryPressurePeakRatio: { type: number, minimum: 0, maximum: 1 }

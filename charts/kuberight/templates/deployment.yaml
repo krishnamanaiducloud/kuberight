@@ -57,8 +57,13 @@ spec:
         - name: kuberight
           image: {{ include "kuberight.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- $containerSecurityContext := deepCopy .Values.securityContext }}
+          {{- if .Values.platform.openshift }}
+          {{- $_ := unset $containerSecurityContext "runAsUser" }}
+          {{- $_ = unset $containerSecurityContext "runAsGroup" }}
+          {{- end }}
           securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
+            {{- toYaml $containerSecurityContext | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080

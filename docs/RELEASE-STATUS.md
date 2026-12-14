@@ -4,10 +4,13 @@
 
 - Candidate: `0.1.0-rc.12`. The chart `version`/`appVersion` and private dashboard package/lockfile versions now match the release candidate.
 - Status: HELD. This working tree has not passed hosted CI; no `rc.12` image, signed release, or packaged chart has been published.
+- Source baseline: commit `9c9823629b708667517c5edb9d7435cca811b8f7` on branch `codex/kuberight-rc12-readiness-20261213`. Later documentation-only acceptance updates do not change the candidate image or release status.
 - Docker Hub currently lists `0.1.0-rc.11` and `0.1.0-rc.11-debug` as the latest production/debug tags. Their digests are `sha256:5fa339def0c5bbd15171e06898e703a2016ed62c8cc3125e8dba4a8fe81d5ede` and `sha256:b2c678422be1e0fafb6252b0f28fd1e09c61fcf83040ca1784d9efb612514a6b`, respectively. [Docker Hub tags](https://hub.docker.com/r/mohankrishna999/kuberight/tags)
 - The GitHub tags endpoint currently lists source tags only through `v0.1.0-rc.5`, and the Releases endpoint is empty. [GitHub tags](https://github.com/krishnamanaiducloud/kuberight/tags) · [GitHub releases](https://github.com/krishnamanaiducloud/kuberight/releases)
 - The release workflow rejects a tag unless it matches both chart version fields. The source chart was `0.1.0-rc.8`; it now targets the already-held `0.1.0-rc.12` source candidate. No chart package history is available in GitHub Releases to establish a separately published chart successor.
 - Production readiness remains NOT ESTABLISHED; see [production readiness](PRODUCTION-READINESS.md). No publication was performed.
+
+The current release recommendation is **NO-GO for production**. Required open evidence includes reviewed hosted CI, live OpenShift deployment, external security assessment and network-boundary verification, representative Kubernetes accuracy/performance results, current-candidate database upgrade/rollback/restore rehearsal, and signing/attestation verification for published artifacts. The latest acceptance matrix is in [production readiness](PRODUCTION-READINESS.md); dated local command results are in [validation evidence](VALIDATION-EVIDENCE.md). Do not treat local builds, scans, or profile rendering as release publication evidence.
 
 ## Historical `0.1.0-rc.8` image release (2026-11-20)
 

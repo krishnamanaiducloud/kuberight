@@ -56,7 +56,7 @@ func TestGenerateCarriesExactReplicaCoverageAndBlocksIncompleteReduction(t *test
 	spec := checkoutSpec()
 	spec.MetricIdentity = recommendationIdentity(3)
 	base := healthyUsage(600)
-	base.events = usage.Events{Available: true, Replicas: []usage.ReplicaEvents{
+	base.events = usage.Events{Available: true, OOMAvailable: true, Replicas: []usage.ReplicaEvents{
 		{Pod: "checkout-current-aaaaa", UID: "pod-a", Restarts: 1},
 		{Pod: "checkout-current-bbbbb", UID: "pod-b"},
 	}}

@@ -176,6 +176,7 @@ type Assessment struct {
 	Autoscaling     AutoscalingImpact `json:"autoscaling"`
 	Workload        *WorkloadTotals   `json:"workload,omitempty"`
 	Forecast        *DemandForecast   `json:"forecast,omitempty"`
+	MemoryRisk      MemoryRisk        `json:"memoryRisk"`
 	ExpectedSavings Savings           `json:"expectedSavings"`
 	ValidFor        string            `json:"validFor"`
 	ValidForSeconds int64             `json:"validForSeconds"`
@@ -661,6 +662,7 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 		Checks:        append(append([]Check{}, fact.limitRangeChecks...), quotaChecks(input, values)...),
 		StatusReasons: []string{},
 		Explanation:   []string{},
+		MemoryRisk:    assessMemoryRisk(input, fact.trends.Memory, fact.quality.Sufficient),
 	}
 	assessment.Checks = append(assessment.Checks, schedulingCheck(input, values))
 	if input.SampleIntervalSeconds > 0 {
@@ -790,6 +792,15 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 	}
 	if input.ObservedOOMKills > 0 {
 		explain("OOM kills were observed, so memory is not reduced.")
+	}
+	if assessment.MemoryRisk.GrowthClassification == "suspicious_growth" {
+		explain("Memory working-set growth is sustained over the observed window; this is a leak suspicion only and requires application-level investigation to identify its cause.")
+	}
+	if assessment.MemoryRisk.TimeToLimitSeconds != nil {
+		explain("A linear working-set extrapolation estimates approximately %.1f hours until the configured memory limit, with an approximate slope-derived range of %.1f to %.1f hours. This is not a guaranteed OOM time.",
+			float64(*assessment.MemoryRisk.TimeToLimitSeconds)/3600,
+			float64(*assessment.MemoryRisk.FastBoundSeconds)/3600,
+			float64(*assessment.MemoryRisk.SlowBoundSeconds)/3600)
 	}
 	if fact.qos.Protected {
 		explain("The pod is Guaranteed; requests equal limits so it stays Guaranteed.")

@@ -30,7 +30,7 @@ func TestSignalsCombineSeriesAndClassifyEvents(t *testing.T) {
 				{Labels: map[string]string{"replicaset": "web.api-old11"}, Samples: []metrics.Sample{{Timestamp: end, Value: float64(start.Add(-48 * time.Hour).Unix())}}},
 			}}, nil
 		case strings.Contains(query.Expression, "OOMKilled"):
-			return seriesAt(start, 10*time.Minute, 0, 0, 1, 1, 1, 1), nil
+			return seriesAt(start, 10*time.Minute, 0, 0, 2, 0, 0, 0), nil
 		case strings.Contains(query.Expression, "restarts_total"):
 			return seriesAt(start, 10*time.Minute, 1, 0, 2, 0, 0, 0), nil
 		case strings.Contains(query.Expression, "cfs_throttled"):
@@ -62,6 +62,12 @@ func TestSignalsCombineSeriesAndClassifyEvents(t *testing.T) {
 	}
 	if strings.Join(kinds, ",") != "restart,oom_kill,rollout" || signals.Events[1].Count != 2 || !signals.Events[2].Timestamp.Equal(rolloutAt) {
 		t.Fatalf("events=%#v", signals.Events)
+	}
+	fake.mu.Lock()
+	queries := strings.Join(fake.expressions, "\n")
+	fake.mu.Unlock()
+	if !strings.Contains(queries, "kube_pod_container_status_last_terminated_timestamp") || !strings.Contains(queries, "time() - 600s") {
+		t.Fatalf("OOM timeline query must correlate the persistent reason with its timestamp and step: %s", queries)
 	}
 }
 

@@ -216,21 +216,23 @@ func percentileLabel(q float64) string {
 }
 
 type Input struct {
-	Cluster                   string    `json:"cluster,omitempty"`
-	Namespace                 string    `json:"namespace"`
-	Kind                      string    `json:"kind,omitempty"`
-	Workload                  string    `json:"workload"`
-	Container                 string    `json:"container"`
-	Criticality               string    `json:"criticality,omitempty"`
-	CPURequestsMilli          int64     `json:"cpuRequestMilli"`
-	MemoryRequestsBytes       int64     `json:"memoryRequestBytes"`
-	CPULimitMilli             int64     `json:"cpuLimitMilli,omitempty"`
-	MemoryLimitBytes          int64     `json:"memoryLimitBytes,omitempty"`
-	CPUSamplesMilli           []float64 `json:"cpuSamplesMilli"`
-	MemorySamplesBytes        []float64 `json:"memorySamplesBytes"`
-	SampleIntervalSeconds     int64     `json:"sampleIntervalSeconds,omitempty"`
-	ObservedContainerRestarts int64     `json:"observedContainerRestarts,omitempty"`
-	ObservedOOMKills          int64     `json:"observedOomKills,omitempty"`
+	Cluster                        string    `json:"cluster,omitempty"`
+	Namespace                      string    `json:"namespace"`
+	Kind                           string    `json:"kind,omitempty"`
+	Workload                       string    `json:"workload"`
+	Container                      string    `json:"container"`
+	Criticality                    string    `json:"criticality,omitempty"`
+	CPURequestsMilli               int64     `json:"cpuRequestMilli"`
+	MemoryRequestsBytes            int64     `json:"memoryRequestBytes"`
+	CPULimitMilli                  int64     `json:"cpuLimitMilli,omitempty"`
+	MemoryLimitBytes               int64     `json:"memoryLimitBytes,omitempty"`
+	CPUSamplesMilli                []float64 `json:"cpuSamplesMilli"`
+	MemorySamplesBytes             []float64 `json:"memorySamplesBytes"`
+	SampleIntervalSeconds          int64     `json:"sampleIntervalSeconds,omitempty"`
+	ObservedContainerRestarts      int64     `json:"observedContainerRestarts,omitempty"`
+	ObservedOOMKills               int64     `json:"observedOomKills,omitempty"`
+	ObservedOOMAvailable           bool      `json:"observedOomAvailable,omitempty"`
+	ObservedCPUThrottlingAvailable bool      `json:"observedCpuThrottlingAvailable,omitempty"`
 	// ObservedCPUThrottlingRatio is the share of CFS scheduling periods in
 	// which the container was throttled, from 0 to 1. Usage samples average
 	// away sub-second bursts; throttling exposes them.
@@ -240,10 +242,12 @@ type Input struct {
 	ObservedCPUThrottlingPeakRatio float64 `json:"observedCpuThrottlingPeakRatio,omitempty"`
 	// ObservedCPUPressureRatio is the mean share of time the container's
 	// tasks waited for CPU (PSI "some"), and the peak ratio its P95 over
-	// intervals. ObservedMemoryPressurePeakRatio is the P95 share of time
-	// spent waiting on memory reclaim. All are 0 when PSI is not exported.
+	// intervals. Availability is separate from the ratios so a missing PSI
+	// series is never presented as a measured healthy zero.
 	ObservedCPUPressureRatio        float64 `json:"observedCpuPressureRatio,omitempty"`
 	ObservedCPUPressurePeakRatio    float64 `json:"observedCpuPressurePeakRatio,omitempty"`
+	ObservedCPUPressureAvailable    bool    `json:"observedCpuPressureAvailable,omitempty"`
+	ObservedMemoryPressureAvailable bool    `json:"observedMemoryPressureAvailable,omitempty"`
 	ObservedMemoryPressurePeakRatio float64 `json:"observedMemoryPressurePeakRatio,omitempty"`
 	// SamplesStartTime anchors the samples in time so recurring spikes can be
 	// reported as an hour of day.
@@ -407,10 +411,13 @@ type Recommendation struct {
 	ConfidenceScore           float64     `json:"confidenceScore"`
 	Risk                      string      `json:"risk"`
 	Burstable                 bool        `json:"burstable"`
+	CPUThrottlingAvailable    bool        `json:"cpuThrottlingAvailable,omitempty"`
 	CPUThrottlingRatio        float64     `json:"cpuThrottlingRatio,omitempty"`
 	CPUThrottlingPeakRatio    float64     `json:"cpuThrottlingPeakRatio,omitempty"`
+	CPUPressureAvailable      bool        `json:"cpuPressureAvailable,omitempty"`
 	CPUPressureRatio          float64     `json:"cpuPressureRatio,omitempty"`
 	CPUPressurePeakRatio      float64     `json:"cpuPressurePeakRatio,omitempty"`
+	MemoryPressureAvailable   bool        `json:"memoryPressureAvailable,omitempty"`
 	MemoryPressurePeakRatio   float64     `json:"memoryPressurePeakRatio,omitempty"`
 	// CPULimitPinned means usage reached the CPU limit, so observed usage is
 	// capped and true demand is unknown.
@@ -1127,10 +1134,13 @@ func Recommend(input Input) (Recommendation, error) {
 		ConfidenceScore:           confidenceScore,
 		Risk:                      risk,
 		Burstable:                 burstable,
+		CPUThrottlingAvailable:    input.ObservedCPUThrottlingAvailable || input.ObservedCPUThrottlingRatio > 0 || input.ObservedCPUThrottlingPeakRatio > 0,
 		CPUThrottlingRatio:        math.Round(input.ObservedCPUThrottlingRatio*10_000) / 10_000,
 		CPUThrottlingPeakRatio:    math.Round(input.ObservedCPUThrottlingPeakRatio*10_000) / 10_000,
+		CPUPressureAvailable:      input.ObservedCPUPressureAvailable || input.ObservedCPUPressureRatio > 0 || input.ObservedCPUPressurePeakRatio > 0,
 		CPUPressureRatio:          math.Round(input.ObservedCPUPressureRatio*10_000) / 10_000,
 		CPUPressurePeakRatio:      math.Round(input.ObservedCPUPressurePeakRatio*10_000) / 10_000,
+		MemoryPressureAvailable:   input.ObservedMemoryPressureAvailable || input.ObservedMemoryPressurePeakRatio > 0,
 		MemoryPressurePeakRatio:   math.Round(input.ObservedMemoryPressurePeakRatio*10_000) / 10_000,
 		CPULimitPinned:            pinned,
 		Spikes:                    spikes,

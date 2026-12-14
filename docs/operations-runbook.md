@@ -1,6 +1,6 @@
 # Operations runbook
 
-This runbook covers the supplied release-candidate deployment. No availability SLO, RPO, RTO, or production support commitment has been established.
+This runbook covers the supplied release-candidate deployment. No availability SLO, RPO, RTO, or production support commitment has been established. KubeRight has no in-app sign-in or API authorization; restrict network access before exposing an instance to users. See [SECURITY.md](../SECURITY.md).
 
 ## First response
 
@@ -17,39 +17,36 @@ curl -i http://127.0.0.1:8080/healthz
 curl -i http://127.0.0.1:8080/readyz
 ```
 
-Logs are JSON and include request ID, route, status, duration, remote address, and authenticated subject where available. They should not include bearer tokens. Use the response `X-Request-ID` to correlate a client failure.
+Logs are JSON and include request ID, route, status, duration, and remote address. There is no authenticated user subject. Use the response `X-Request-ID` to correlate a client failure; never include credentials or sensitive workload data in an incident report.
 
 ## Health and readiness
 
-- `/healthz` checks only that the process can serve HTTP. A healthy response does not prove auth, Kubernetes inventory, data freshness, or downstream availability.
-- `/readyz` treats authentication, the recommendation repository, and inventory when configured as critical. HTTP 503 with `authentication: unavailable` usually means Kubernetes discovery/review connectivity is failing. `repository: unavailable` points to PostgreSQL/in-process repository failure. `dataProvider: unavailable` points to inventory Kubernetes API access. Prometheus and forecasting are optional and report `degraded` without failing base readiness; their feature routes can still fail.
+- `/healthz` checks only that the process can serve HTTP. A healthy response does not prove network access is restricted, Kubernetes inventory works, data is fresh, or optional dependencies are available.
+- `/readyz` checks configuration, the recommendation repository, and inventory when configured. HTTP 503 with `configuration: invalid` indicates invalid startup configuration; `repository: unavailable` points to PostgreSQL/in-process repository failure; `dataProvider: unavailable` points to inventory Kubernetes API access. The legacy `authentication` field mirrors configuration validity and does not mean users were authenticated. Prometheus and forecasting are optional and report `degraded` without failing base readiness; their feature routes can still fail.
 - A crash before HTTP startup often means invalid environment configuration or failure to construct an in-cluster client. Inspect logs and the rendered deployment.
 
-Do not weaken authentication or readiness to make a rollout pass. Correct the dependency, service-account token, RBAC, network path, or configuration.
+Do not treat readiness as a security check. Correct the dependency, RBAC, network path, or configuration that caused the failed check.
 
-## Authorization failures
+## Network access and authorization boundary
 
-For a client receiving 401, confirm it sends one non-expired bearer token accepted by the cluster. For 403, evaluate the same virtual resource KubeRight requests:
+KubeRight does not authenticate callers. A successful API request is not evidence that a user was authorized. Before exposing the application beyond a trusted development network, verify the actual gateway/firewall policy and confirm there is no alternate Service, Route, Ingress, or port-forward path around it. A gateway may authenticate users, but it must enforce its policy itself and must not rely on KubeRight to interpret forwarded identity headers. Restrict `/metrics` separately because optional recommendation metrics can include workload labels and sizing data.
 
-```sh
-kubectl auth can-i list workloads.kuberight.io --as='<username>' -n '<namespace>'
-kubectl auth can-i get overview.kuberight.io --as='<username>' --all-namespaces
-```
-
-For service-account review failures, verify the chart binding and service-account identity:
+For an inventory `403` or missing records, check the KubeRight ServiceAccount's Kubernetes RBAC and selected chart scope. The user identity of the HTTP caller is not evaluated by the application. Confirm expected read access and denied write access:
 
 ```sh
-kubectl auth can-i create tokenreviews.authentication.k8s.io \
-  --as=system:serviceaccount:kuberight:kuberight
-kubectl auth can-i create subjectaccessreviews.authorization.k8s.io \
-  --as=system:serviceaccount:kuberight:kuberight
+kubectl auth can-i list deployments.apps -n '<namespace>' \
+  --as=system:serviceaccount:<release-namespace>:<service-account>
+kubectl auth can-i patch deployments.apps -n '<namespace>' \
+  --as=system:serviceaccount:<release-namespace>:<service-account>
+kubectl auth can-i get secrets -n '<namespace>' \
+  --as=system:serviceaccount:<release-namespace>:<service-account>
 ```
 
-Adjust names for an overridden release or namespace. A 503, rather than 401/403, means the review could not be evaluated and should be handled as a dependency incident.
+Expected results: required inventory list calls are `yes`; workload patch and Secret reads are `no`. Check update/delete, pod eviction, and exec permissions as well. Adjust resource names and namespace for the release. KubeRight's application API does not support workload apply mode.
 
 ## Inventory failures or partial data
 
-Check the release scope and service-account rights:
+Check the release scope and ServiceAccount read rights:
 
 ```sh
 kubectl auth can-i list deployments.apps -n kuberight \
@@ -96,11 +93,20 @@ The duration metric exports a sum but no histogram buckets. A matching `kuberigh
 
 Prometheus feature queries are bounded globally within each API pod by `prometheus.maxInFlight` (default 8), in addition to query point, range, response-size, and timeout limits. Increasing API replicas multiplies both this downstream concurrency and the possible database pool size.
 
+## CPU and memory signal triage
+
+- Start with the Integrations metric-coverage view and the workload's observation window. Missing metrics are unavailable, not zero. PSI requires compatible cgroup v2/kubelet/exporter support; a missing PSI family means pressure-based checks cannot run.
+- Review CPU usage/peaks, CFS throttling, CPU PSI, node pressure, replica counts, and autoscaler state together. Throttling is quota enforcement; PSI indicates task wait/pressure. Neither signal by itself proves the node or application is the root cause. Do not lower CPU based on a low average when the evidence shows limit pinning, throttling, pressure, or incomplete replica coverage.
+- Review memory working set, memory pressure, per-replica peaks, OOM/restart timestamps, pod events, and workload rollouts. Working set is not JVM heap or RSS. Cache growth alone does not establish a leak. KubeRight's rising-memory trend is a possible-leak warning and a reduction safeguard, not a leak diagnosis; it does not calculate a validated time-to-limit or OOM probability.
+- For runtime-specific questions, record relevant application-level telemetry from the operator's approved monitoring source. KubeRight currently uses JVM hints for sizing only; it does not scrape heap/GC/native memory or provide full runtime diagnostics. Do not exec into application containers or start profilers as part of this runbook.
+- Treat KubeRight explanations as evidence and hypotheses, not causal proof. Preserve observation windows, workload/pod UID, relevant Prometheus query results, Kubernetes events, and contradictory signals when escalating. A recommendation regression alert is post-change verification, not a prediction that every future regression will be prevented.
+- Run controlled leak, OOM, throttling, and imbalance scenarios only in an isolated disposable cluster with synthetic workloads. Never inject resource stress into production or a shared cluster. KubeRight remains read-only; mitigation and rollback are operator/GitOps decisions.
+
 ## Capacity and overload
 
 The Go API bounds request bodies and request duration, but has no cross-replica client rate limiter. Watch CPU/memory, throttling, OOM events, in-flight requests, PostgreSQL saturation, Prometheus concurrency, and 429/5xx responses. Do not increase API replicas while using the in-process store. With external PostgreSQL, the chart allows scaling and the production-shaped profile uses 2-6 replicas; size `database.maxConns × maxReplicas`, downstream query capacity, topology domains, and PDB behavior before enabling it. No tested scale envelope or availability SLO exists.
 
-The ML service has a bounded concurrency semaphore and can return 429 with `Retry-After: 1`. It can fall back to a deterministic forecast; inspect `fallbackUsed`, `fallbackReasons`, confidence, and warnings rather than treating every 200 response as an ML-model success. Do not increase its replica count or enable its HPA: the model store is single-writer, including when `ml.persistence.enabled=true` mounts a persistent volume.
+Forecasting runs in the Go API process; there is no ML service, model store, or separate forecasting deployment to scale. Forecast results are advisory and include confidence, accuracy, and warnings. A successful HTTP response does not mean the forecast had enough history for a validated model; inspect those fields before relying on it.
 
 ## Upgrade and rollback
 
@@ -128,18 +134,14 @@ After a migration succeeds, prefer rolling forward to a corrected compatible ima
 
 ## Backup and restore
 
-KubeRight does not schedule or manage backups. When PostgreSQL is configured, use the database/provider's consistent backup mechanism for both schema and data, encrypt the backup, record the KubeRight image/schema version, and regularly test a restore into an isolated database with the matching image. Recommendations, idempotency claims, reviews, policies, fleet and verification state, automation state, notification outbox entries, and audit events are all part of that database. The audit trigger is restored as schema; an external immutable audit export remains an operator responsibility.
+KubeRight does not schedule or manage backups. When PostgreSQL is configured, use the database/provider's consistent backup mechanism for both schema and data, encrypt the backup, record the KubeRight image/schema version, and regularly test a restore into an isolated database with the matching image. Recommendations, idempotency claims, reviews, policies, fleet and verification state, notification outbox entries, and audit events are part of that database. The audit trigger is restored as schema; an external immutable audit export remains an operator responsibility.
 
 In in-process repository mode, control-plane records cannot be backed up or recovered after restart. Inventory can be read again from Kubernetes and metrics remain in Prometheus.
 
-ML models are files under `KUBERIGHT_ML_MODEL_DIR`. They use an ephemeral `/tmp` volume by default. With `ml.persistence.enabled=true`, back up the persistent volume using a storage-consistent snapshot while the singleton writer is quiesced, and preserve the referenced signing key separately. A restored artifact whose HMAC does not verify is refused and retrained.
-
-With PostgreSQL, pending and dead-lettered webhook events are stored in the database outbox and can be listed or replayed through the authorized notification API after restore. Events that fell back to the in-memory queue because the outbox was unavailable are not part of a database backup and cannot be replayed. Monitor delivered/failed/dropped counters and make receivers idempotent using the delivery identifier.
+With PostgreSQL, pending and dead-lettered webhook events are stored in the database outbox and can be listed or replayed through the network-reachable notification API after restore. The API has no user authentication; restrict it at the network boundary. Events that fell back to the in-memory queue because the outbox was unavailable are not part of a database backup and cannot be replayed. Monitor delivered/failed/dropped counters and make receivers idempotent using the delivery identifier.
 
 ## Credential rotation
 
-- Kubernetes-mode client tokens are issued and rotated by the cluster identity system.
-- To rotate a static token or ML API key, update the referenced Secret and restart the affected deployment; the process reads it at startup.
 - Rotate PostgreSQL and webhook Secrets with the external provider, update the Kubernetes Secret, then roll the API pods. A migration credential need not be available to serving pods.
 - Rotate registry credentials independently and confirm new pods can pull by digest before revoking old credentials.
 

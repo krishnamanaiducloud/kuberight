@@ -87,7 +87,7 @@ func TestGenerateUsesOnlyPostRolloutData(t *testing.T) {
 		return 900 + float64(index%5)
 	})
 	memory := linearSeries("memory", start, step, 600, func(int) float64 { return 256 << 20 })
-	source := &fakeUsage{history: usage.History{Start: start, End: fixedNow, CPU: *cpu, Memory: *memory}, events: usage.Events{Available: true}, rollouts: []usage.Event{{Timestamp: rolloutAt, Kind: usage.EventRollout}}}
+	source := &fakeUsage{history: usage.History{Start: start, End: fixedNow, CPU: *cpu, Memory: *memory}, events: usage.Events{Available: true, OOMAvailable: true}, rollouts: []usage.Event{{Timestamp: rolloutAt, Kind: usage.EventRollout}}}
 	api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source})
 	response, body := api.do(t, http.MethodPost, "/api/v1/recommendations:generate", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","dryRun":true}`)
 	if response.Code != http.StatusOK {
@@ -421,7 +421,7 @@ func TestHotspotsRankThrottledPinnedAndSpikyContainers(t *testing.T) {
 
 func TestGeneratePassesPeakThrottlingAndSpikeTiming(t *testing.T) {
 	source := healthyUsage(600)
-	source.events = usage.Events{Available: true, ThrottlingAvailable: true, ThrottlingRatio: 0.01, ThrottlingPeakRatio: 0.4}
+	source.events = usage.Events{Available: true, OOMAvailable: true, ThrottlingAvailable: true, ThrottlingRatio: 0.01, ThrottlingPeakRatio: 0.4}
 	api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source})
 	response, body := api.do(t, http.MethodPost, "/api/v1/recommendations:generate", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","dryRun":true}`)
 	if response.Code != http.StatusOK {

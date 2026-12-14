@@ -16,13 +16,18 @@ namespace:
 replicaCount: 1
 
 image:
-  repository: mohankrishna999/kuberight
+  repository: docker.io/mohankrishna999/kuberight
   # Empty means Chart.appVersion. Release workflows publish immutable semver tags.
   tag: ""
   digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
+
+# The OpenShift profile sets this true so the restricted SCC can choose its
+# namespace-assigned UID and group instead of the fixed Linux image identity.
+platform:
+  openshift: false
 
 # observe: inventory and analysis only. recommend: also stores
 # recommendations and reviews. KubeRight never changes workloads in either.
@@ -232,6 +237,10 @@ podSecurityContext:
 securityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
+  # Matches the non-root identity configured in the distroless production image.
+  # The OpenShift profile omits these two fields and relies on the restricted SCC.
+  runAsUser: 65532
+  runAsGroup: 65532
   capabilities:
     drop:
       - ALL

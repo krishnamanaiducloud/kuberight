@@ -10,8 +10,19 @@ sources:
   - https://github.com/krishnamanaiducloud/kuberight
 maintainers:
   - name: KubeRight maintainers
+icon: https://raw.githubusercontent.com/krishnamanaiducloud/kuberight/main/web/public/favicon.svg
 annotations:
   artifacthub.io/license: Apache-2.0
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://github.com/krishnamanaiducloud/kuberight/blob/main/charts/kuberight/README.md
+    - name: Source
+      url: https://github.com/krishnamanaiducloud/kuberight
+    - name: Production readiness
+      url: https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md
+  artifacthub.io/images: |
+    - name: kuberight
+      image: docker.io/mohankrishna999/kuberight:0.1.0-rc.12
   artifacthub.io/changes: |
     - kind: changed
-      description: Production-readiness hardening, private-by-default ingress, and current application version.
+      description: RC.12 chart documentation, OCI distribution, secure default configuration, and read-only inventory.

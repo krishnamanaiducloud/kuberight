@@ -8,6 +8,40 @@ The dashboard lazy-loads route pages; the initial JavaScript entry bundle is 383
 
 **Production readiness is still not established.** This is local working-tree evidence, not a green CI run on a reviewed commit. A separate ARM64 image built, scanned clean, and passed read-only smoke under QEMU. The local Kind v1.35.8 chart install, API-server dry run, live browser check, and read-only RBAC checks passed; Kubeconform validated 37 resources across the four generated manifests, with two extension resources skipped because their schemas are not included. A Dec 13 attempt to deploy on plain OpenShift could not proceed: the only configured kube context was `kind-aiops-demo`, and `oc`, CRC, and `openshift-install` were unavailable. The `rc.12` OpenShift profile rendered locally, including its Route and ingress-controller NetworkPolicy selector, but was not applied to a cluster. A real OpenShift cluster validation, external penetration test, and production gateway/network access-control verification remain unverified. The app intentionally has no in-app sign-in; production access must be restricted at the gateway/network layer. rc.12 remains HELD, and no images or release artifacts were published. The scorecard below remains the historical 2026-11-20 assessment, not a current score.
 
+## Enterprise acceptance gates — current disposition
+
+The attached production-readiness checklist is evaluated against the exact local candidate and environment. Local PASS results below do not substitute for the hosted workflow or an enterprise deployment.
+
+| Gate | Status | Evidence / outstanding requirement |
+|---|---|---|
+| Backend build, vet, race tests, PostgreSQL integration | **PASS — local** | Current candidate validation passed; 76.4% aggregate statement coverage. |
+| Frontend lint, typecheck, unit tests, production build, browser/accessibility | **PASS — local** | 61 unit tests and 50/50 desktop/mobile browser checks passed. |
+| API contract, Helm lint, generated manifests | **PASS — local** | OpenAPI parity 53 operations; strict Helm lint and deterministic render passed; Kubeconform 37 valid / 2 extension schemas skipped. |
+| Kind integration and sample applications | **PASS — smoke only** | Disposable Kind sample exercised inventory, Prometheus, readiness, nginx HTTP 200, and guarded dry-run recommendations. Accuracy and scale are not established. |
+| Read-only ServiceAccount permissions | **PARTIAL — smoke evidence** | Sample ServiceAccount could list workload data and could not patch Deployments. Verify the full denied-write/Secret/eviction/exec matrix on the reviewed candidate. |
+| Production/debug images, vulnerability scan, SBOM | **PASS — local** | amd64 production/debug and arm64 production built and smoke-tested; Trivy zero HIGH/CRITICAL, Grype no findings, SBOMs generated. arm64 execution used QEMU, not native hardware. No artifacts published. |
+| Hosted CI on a reviewed commit | **BLOCKED / NOT RUN** | No reviewed candidate workflow run. This is a release gate. |
+| OpenShift deployment | **BLOCKED — environment unavailable** | Profile rendered but not deployed; no OpenShift cluster or required CLI tools were available. |
+| External security and network boundary | **NOT VERIFIED** | No penetration test or live proof of gateway/TLS policy and bypass-path restrictions. KubeRight has no in-app authentication. |
+| Kubernetes recommendation accuracy and performance | **NOT VERIFIED** | Sample smoke is not a representative accuracy study. No candidate benchmark at 10/100/500/1000 workloads or tested service SLO/RPO/RTO exists. |
+| Database upgrade/rollback and backup/restore | **PARTIAL** | PostgreSQL integration tests passed; a current-candidate live upgrade/rollback and restore rehearsal was not run in this validation round. |
+| Signed/tagged release and published digest verification | **NOT RUN** | `0.1.0-rc.12` is HELD; no image or chart was published. |
+
+### Advanced resource-intelligence acceptance
+
+| Capability | Current disposition | Gate before making the expanded claim |
+|---|---|---|
+| CPU utilization, quota throttling, pressure, and peak-aware sizing | **IMPLEMENTED, evidence-dependent** | Keep missing cAdvisor/PSI series unavailable; validate exporter labels and severe-throttling/pressure cases without changing existing thresholds absent regression evidence. |
+| Replica-aware attribution and busiest-replica protection | **IMPLEMENTED, coverage-gated** | Add/retain tests for uneven replicas, missing replica series, pod UID changes, and rollout boundaries; measure behavior on representative Kubernetes histories. |
+| Memory growth safeguard and suspicion indicator | **PARTIAL** | A gated OLS working-set trend reports suspicious growth and evidence, but cannot classify cache warm-up, GC, demand shifts, or a confirmed leak. Synthetic regression cases pass; classifier precision/recall and detection delay remain unvalidated. |
+| Predictive OOM risk and time-to-limit | **IMPLEMENTED / NOT VALIDATED** | Assessment now returns a guarded linear limit-crossing estimate and approximate slope-based bounds; no estimate is returned for missing limits, insufficient or incomplete history, non-positive/uncertain growth, restarts, or recent rollouts. Synthetic regression tests and a microbenchmark pass; no held-out Kubernetes trace calibration, prediction interval coverage, or OOM probability is established. |
+| OOM cause differentiation | **PARTIAL** | Kubernetes termination/event and node-pressure evidence exists; container-limit vs node OOM vs runtime, cache, native-memory, traffic, or leak causation is not established. Report hypotheses and missing evidence rather than causal conclusions. |
+| Runtime intelligence | **PARTIAL** | JVM hints constrain sizing; runtime telemetry for heap, GC, native memory, Node.js, Python, Go, .NET, Kafka, MongoDB, and Redis is not implemented/validated. |
+| Explainability/calculation transparency | **PARTIAL** | Structured assessment exposes quantities, safety margins, validation, checks, forecast, and autoscaler/QoS context. Audit exact API-to-UI calculations and add explicitly ranked hypotheses, counterevidence, alternatives, validation steps, and rollback criteria before claiming the full expanded contract. |
+| Advanced signal alerts and benchmark evidence | **NOT VERIFIED** | Dedicated leak, time-to-limit, saturation, and replica-imbalance alerts plus deduplication/recovery tests are outstanding. No Kubernetes container-trace accuracy or performance-overhead benchmark has been run for these new diagnoses. |
+
+**Release recommendation: NO-GO for production; conditional continuation for validation.** Do not claim production grade or publish `rc.12` until the blocked and unverified release gates have evidence for the exact reviewed candidate. The full local result ledger is in the current Dec 13 section of [validation evidence](VALIDATION-EVIDENCE.md); this file's older scorecard is historical.
+
 Status on 2026-11-20: **release candidate**, with the evidence below. It reflects branch `feat/standalone-read-only`, which makes KubeRight read-only and one application Deployment with built-in forecasting, and has not yet run in CI. The previous version of this document (2026-11-18) is superseded.
 
 Readiness is scored out of 100. Only evidence from a test or a live run earns points. A row's deduction names exactly what is still missing.

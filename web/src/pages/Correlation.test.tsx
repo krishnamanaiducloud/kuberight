@@ -30,6 +30,16 @@ const assessment: Assessment = {
   ],
   autoscaling: { hpa: { targetUtilization: 70, currentUtilization: 30, projectedUtilization: 38, currentReplicas: 3, currentDesiredReplicas: 2, projectedReplicas: 2, unboundedReplicas: 2, minReplicas: 2, maxReplicas: 10, detail: 'average utilization moves from 30% to 38% of the request' } },
   forecast: { source: 'ml', horizon: '7.0d', cpuMilli: 450, cpuUpperMilli: 520, memoryBytes: 400 << 20, intervalLevel: 0.9, empiricalCoverage: 0.91, calibrated: true, usedForSizing: false },
+  memoryRisk: {
+    growthClassification: 'suspicious_growth', growthConfidence: 'medium', growthSeverity: 'warning',
+    growthBytesPerDay: 20 << 20, growthPercentPerDay: 4, trendRSquared: 0.94, observationSeconds: 7 * 86400,
+    oomKills: 0, oomHistoryAvailable: true, memoryPressureAvailable: true, memoryPressurePeakRatio: 0.03,
+    limitStatus: 'estimated_linear_crossing', limitConfidence: 'medium', limitSeverity: 'medium',
+    currentBytes: 700 << 20, peakBytes: 700 << 20, limitBytes: 2 << 30, headroomBytes: (2 << 30) - (700 << 20),
+    timeToLimitSeconds: 60 * 86400, fastBoundSeconds: 50 * 86400, slowBoundSeconds: 72 * 86400,
+    model: 'linear_working_set_trend', supportingEvidence: ['working-set samples show a sustained positive linear trend'],
+    contradictoryEvidence: [], limitations: ['Container metrics cannot confirm a memory leak.'],
+  },
   expectedSavings: { cpuMilli: 600, memoryBytes: 612 << 20 },
   validFor: '12h0m0s',
   validForSeconds: 43_200,
@@ -131,5 +141,9 @@ describe('AssessmentPanel', () => {
     expect(screen.getByText(/91% held-out coverage/)).toBeInTheDocument()
     expect(screen.getByText(/HPA: average utilization/)).toBeInTheDocument()
     expect(screen.getByText(/held on the 600 later samples/)).toBeInTheDocument()
+    expect(screen.getByText(/Sustained memory growth detected/)).toBeInTheDocument()
+    expect(screen.getByText(/Linear estimate: about 60.0 days to the configured limit/)).toBeInTheDocument()
+    expect(screen.getByText(/cannot confirm one/)).toBeInTheDocument()
+    expect(screen.getByText('Memory PSI 3.0% peak reclaim stall')).toBeInTheDocument()
   })
 })

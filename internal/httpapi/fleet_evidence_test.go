@@ -81,7 +81,7 @@ func TestFleetBlocksReductionsWithoutPerReplicaEventEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	record := onlyRecommendation(t, store)
-	if record.DataQuality.Sufficient || !strings.Contains(strings.Join(record.DataQuality.Issues, "; "), "per-replica restart and OOM history is unavailable") {
+	if record.DataQuality.Sufficient || !strings.Contains(strings.Join(record.DataQuality.Issues, "; "), "restart and OOM history is unavailable") {
 		t.Fatalf("data quality = %+v", record.DataQuality)
 	}
 	if record.MemoryRequestBytes < record.CurrentMemoryRequestBytes || record.CPURequestMilli < record.CurrentCPURequestMilli {

@@ -65,6 +65,7 @@ type replayPod struct {
 	cpuMilli                    func(time.Time) float64
 	memoryBytes                 float64
 	noCAdvisor, noKSM, oom      bool
+	oomAt                       time.Time
 	reportFrom, reportTo        time.Time
 	throttled                   float64
 	// cpuPressure and memoryPressure are the fractions of time tasks wait
@@ -79,12 +80,22 @@ func (fixture *replayFixture) pod(pod replayPod) {
 		fixture.add("kube_pod_info", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "created_by_kind": pod.ownerKind, "created_by_name": pod.owner, "node": "node-a"}, pod.from, pod.to, constant(1))
 		fixture.add("kube_pod_created", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid}, pod.from, pod.to, constant(float64(pod.from.Unix())))
 		fixture.add("kube_pod_status_phase", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "phase": "Running"}, pod.from, pod.to, constant(1))
-		fixture.add("kube_pod_container_status_restarts_total", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "container": "app"}, pod.from, pod.to, constant(0))
+		restarts := constant(0)
+		if pod.oom && !pod.oomAt.IsZero() {
+			restarts = func(at time.Time) float64 {
+				if !at.Before(pod.oomAt) {
+					return 1
+				}
+				return 0
+			}
+		}
+		fixture.add("kube_pod_container_status_restarts_total", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "container": "app"}, pod.from, pod.to, restarts)
 		if pod.cpuRequestCores > 0 {
 			fixture.add("kube_pod_container_resource_requests", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "container": "app", "resource": "cpu", "unit": "core"}, pod.from, pod.to, constant(pod.cpuRequestCores))
 		}
 		if pod.oom {
 			fixture.add("kube_pod_container_status_last_terminated_reason", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "container": "app", "reason": "OOMKilled"}, pod.from, pod.to, constant(1))
+			fixture.add("kube_pod_container_status_last_terminated_timestamp", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "container": "app"}, pod.from, pod.to, constant(float64(pod.oomAt.Unix())))
 		}
 	}
 	if pod.noCAdvisor {
@@ -149,7 +160,10 @@ func buildReplayFixture() *replayFixture {
 	// steady: three replicas report for the whole window.
 	fixture.replicaSet("steady", "steady-aaaa1", replayCreated, replayOrigin, replayEnd)
 	fixture.desired("Deployment", "deployment", "steady", replayOrigin, replayEnd, constant(3))
-	all(steadyPods("steady", "aaaa1", 3, replayOrigin, replayEnd, 200))
+	steady := steadyPods("steady", "aaaa1", 3, replayOrigin, replayEnd, 200)
+	steady[0].oom = true
+	steady[0].oomAt = replayStart.Add(-time.Hour) // Persistent reason must not count as a current-window OOM.
+	all(steady)
 
 	// rollout: revision one runs until the middle, revision two afterwards.
 	// The first revision used 900m and one of its pods was OOM-killed; both
@@ -159,6 +173,7 @@ func buildReplayFixture() *replayFixture {
 	fixture.desired("Deployment", "deployment", "rollout", replayOrigin, replayEnd, constant(2))
 	old := steadyPods("rollout", "aaaa1", 2, replayOrigin, replayMiddle.Add(2*time.Minute), 900)
 	old[0].oom = true
+	old[0].oomAt = replayMiddle
 	old[1].cpuPressure, old[1].memoryPressure = 0.3, 0.1
 	all(old, steadyPods("rollout", "bbbb2", 2, replayMiddle.Add(-2*time.Minute), replayEnd, 300))
 
@@ -375,6 +390,19 @@ func TestAttributionReplayAgainstPrometheus(t *testing.T) {
 			t.Fatalf("coverage=%+v cpuMax=%v", coverage, maxValue(result.CPU))
 		}
 	})
+	t.Run("persistent OOM reason outside window is ignored", func(t *testing.T) {
+		identity := replayIdentity(replayCreated, 3,
+			livePod("steady-aaaa1-p0000", "steady-aaaa1-0", replayOrigin),
+			livePod("steady-aaaa1-p0001", "steady-aaaa1-1", replayOrigin),
+			livePod("steady-aaaa1-p0002", "steady-aaaa1-2", replayOrigin))
+		events, err := source.EventsForIdentity(ctx, replaySubject("Deployment", "steady"), identity, replayWindow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !events.OOMAvailable || events.OOMKills != 0 {
+			t.Fatalf("stale OOM status counted as a current event: %+v", events)
+		}
+	})
 	t.Run("rollout keeps replaced revision usage and OOM", func(t *testing.T) {
 		identity := replayIdentity(replayCreated, 2, livePod("rollout-bbbb2-p0000", "rollout-bbbb2-0", replayMiddle), livePod("rollout-bbbb2-p0001", "rollout-bbbb2-1", replayMiddle))
 		result := history(t, "Deployment", "rollout", identity)
@@ -389,9 +417,22 @@ func TestAttributionReplayAgainstPrometheus(t *testing.T) {
 		if !events.Available || events.OOMKills != 1 || len(events.Replicas) != 4 || !events.ThrottlingAvailable {
 			t.Fatalf("events=%+v", events)
 		}
+		signals, err := source.Signals(ctx, replaySubject("Deployment", "rollout"), replayWindow, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		oomEvents := 0
+		for _, event := range signals.Events {
+			if event.Kind == EventOOMKill {
+				oomEvents += int(event.Count)
+			}
+		}
+		if oomEvents != 1 {
+			t.Fatalf("timestamped OOM timeline count=%d events=%+v", oomEvents, signals.Events)
+		}
 		// The replaced revision's CPU wait and memory stall survive the rollout.
-		if !events.PressureAvailable || math.Abs(events.CPUPressureRatio-0.3) > 0.02 || math.Abs(events.CPUPressurePeakRatio-0.3) > 0.02 || math.Abs(events.MemoryPressurePeakRatio-0.1) > 0.02 {
-			t.Fatalf("pressure=%v cpu=%v cpuPeak=%v memoryPeak=%v", events.PressureAvailable, events.CPUPressureRatio, events.CPUPressurePeakRatio, events.MemoryPressurePeakRatio)
+		if !events.PressureAvailable || !events.CPUPressureAvailable || !events.MemoryPressureAvailable || math.Abs(events.CPUPressureRatio-0.3) > 0.02 || math.Abs(events.CPUPressurePeakRatio-0.3) > 0.02 || math.Abs(events.MemoryPressurePeakRatio-0.1) > 0.02 {
+			t.Fatalf("pressure=%v cpuAvailable=%v cpu=%v cpuPeak=%v memoryAvailable=%v memoryPeak=%v", events.PressureAvailable, events.CPUPressureAvailable, events.CPUPressureRatio, events.CPUPressurePeakRatio, events.MemoryPressureAvailable, events.MemoryPressurePeakRatio)
 		}
 	})
 	t.Run("scale-down keeps removed replica peak", func(t *testing.T) {

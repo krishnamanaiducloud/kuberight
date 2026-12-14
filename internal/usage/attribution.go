@@ -254,12 +254,15 @@ type ReplicaEvents struct {
 	Live                bool    `json:"live"`
 	Restarts            int64   `json:"restarts"`
 	OOMKills            int64   `json:"oomKills"`
+	OOMAvailable        bool    `json:"oomAvailable,omitempty"`
 	ThrottlingAvailable bool    `json:"throttlingAvailable"`
 	ThrottlingRatio     float64 `json:"throttlingRatio"`
 	ThrottlingPeakRatio float64 `json:"throttlingPeakRatio"`
-	// Pressure ratios are 0 when PSI is not exported.
+	// Availability is separate from ratios; a missing family is not a healthy zero.
+	CPUPressureAvailable    bool    `json:"cpuPressureAvailable,omitempty"`
 	CPUPressureRatio        float64 `json:"cpuPressureRatio,omitempty"`
 	CPUPressurePeakRatio    float64 `json:"cpuPressurePeakRatio,omitempty"`
+	MemoryPressureAvailable bool    `json:"memoryPressureAvailable,omitempty"`
 	MemoryPressurePeakRatio float64 `json:"memoryPressurePeakRatio,omitempty"`
 }
 
@@ -587,7 +590,7 @@ func (plan attributionPlan) historyRequests() historyRequests {
 
 // eventRequests are the per-pod restart, OOM, and throttling evaluations.
 type eventRequests struct {
-	restartsMax, restartsMin, oom, throttledSum, periodsSum, peak, created *promRequest
+	restartsMax, restartsMin, oom, termination, throttledSum, periodsSum, peak, created *promRequest
 	// Pressure stall information: the share of time the container's tasks
 	// waited for CPU or for memory reclaim. Absent unless the kubelet exports
 	// PSI (Kubernetes 1.34+ on cgroup v2).
@@ -595,13 +598,19 @@ type eventRequests struct {
 }
 
 func (requests eventRequests) all() []*promRequest {
-	return []*promRequest{requests.restartsMax, requests.restartsMin, requests.oom, requests.throttledSum, requests.periodsSum, requests.peak, requests.created,
+	return []*promRequest{requests.restartsMax, requests.restartsMin, requests.oom, requests.termination, requests.throttledSum, requests.periodsSum, requests.peak, requests.created,
 		requests.cpuPressure, requests.cpuPressurePeak, requests.memoryPressurePeak}
 }
 
 func (plan attributionPlan) eventRequests() eventRequests {
 	rng := plan.subqueryRange()
 	join := " * on (namespace, pod) group_left (uid) " + plan.unambiguous
+	terminatedStart, terminatedEnd := strconv.FormatInt(plan.effectiveStart.Unix(), 10), strconv.FormatInt(plan.end.Unix(), 10)
+	lastOOMReason := "max by (namespace, pod) (kube_pod_container_status_last_terminated_reason{" + plan.selector + `,reason="OOMKilled"})`
+	lastTerminationReason := "max by (namespace, pod) (kube_pod_container_status_last_terminated_reason{" + plan.selector + "})"
+	lastTermination := "max by (namespace, pod) (kube_pod_container_status_last_terminated_timestamp{" + plan.selector + "})"
+	recentOOM := "(" + lastOOMReason + " and on (namespace, pod) (" + lastTermination + " >= " + terminatedStart + " and " + lastTermination + " <= " + terminatedEnd + "))"
+	recentTermination := "(" + lastTerminationReason + " and on (namespace, pod) (" + lastTermination + " >= " + terminatedStart + " and " + lastTermination + " <= " + terminatedEnd + "))"
 	restarts := "max by (namespace, pod) (kube_pod_container_status_restarts_total{" + plan.selector + "})" + join
 	throttled := "sum by (pod, uid) (sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{" + plan.selector + "}[" + rateWindow(plan.step) + "]))" + join + ")"
 	periods := "sum by (pod, uid) (sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{" + plan.selector + "}[" + rateWindow(plan.step) + "]))" + join + ")"
@@ -613,7 +622,8 @@ func (plan attributionPlan) eventRequests() eventRequests {
 		memoryPressurePeak: plan.instantRequest("quantile_over_time(0.95, (" + memoryWaiting + ")" + rng + ")"),
 		restartsMax:        plan.instantRequest("max by (pod, uid) (max_over_time((" + restarts + ")" + rng + "))"),
 		restartsMin:        plan.instantRequest("min by (pod, uid) (min_over_time((" + restarts + ")" + rng + "))"),
-		oom:                plan.instantRequest("max by (pod, uid) (max_over_time((max by (namespace, pod) (kube_pod_container_status_last_terminated_reason{" + plan.selector + `,reason="OOMKilled"})` + join + ")" + rng + "))"),
+		oom:                plan.instantRequest("max by (pod, uid) (max_over_time((" + recentOOM + join + ")" + rng + "))"),
+		termination:        plan.instantRequest("max by (pod, uid) (max_over_time((" + recentTermination + join + ")" + rng + "))"),
 		throttledSum:       plan.instantRequest("sum_over_time((" + throttled + ")" + rng + ")"),
 		periodsSum:         plan.instantRequest("sum_over_time((" + periods + ")" + rng + ")"),
 		peak:               plan.instantRequest("quantile_over_time(0.95, (" + throttled + " / (" + periods + " > 0))" + rng + ")"),
@@ -1126,7 +1136,8 @@ func (source *Source) EventsForIdentity(ctx context.Context, subject Subject, id
 	}
 	restartsMax, restartsMin, oom, throttledSum, periodsSum, peak, created := requests.restartsMax, requests.restartsMin, requests.oom, requests.throttledSum, requests.periodsSum, requests.peak, requests.created
 	maxima, minima := replicaValues(restartsMax.result, nil), replicaValues(restartsMin.result, nil)
-	oomValues, throttledValues, periodValues, peakValues := replicaValues(oom.result, nil), replicaValues(throttledSum.result, nil), replicaValues(periodsSum.result, nil), replicaValues(peak.result, nil)
+	oomValues, terminationValues := replicaValues(oom.result, nil), replicaValues(requests.termination.result, nil)
+	throttledValues, periodValues, peakValues := replicaValues(throttledSum.result, nil), replicaValues(periodsSum.result, nil), replicaValues(peak.result, nil)
 	createdValues := replicaValues(created.result, nil)
 	cpuPressure, cpuPressurePeak := replicaValues(requests.cpuPressure.result, nil), replicaValues(requests.cpuPressurePeak.result, nil)
 	memoryPressurePeak := replicaValues(requests.memoryPressurePeak.result, nil)
@@ -1153,7 +1164,7 @@ func (source *Source) EventsForIdentity(ctx context.Context, subject Subject, id
 		}
 		return ordered[left].uid < ordered[right].uid
 	})
-	events := Events{Available: len(maxima) > 0, Replicas: make([]ReplicaEvents, 0, len(ordered))}
+	events := Events{Available: len(maxima) > 0, OOMAvailable: len(maxima) > 0, Replicas: make([]ReplicaEvents, 0, len(ordered))}
 	for _, key := range ordered {
 		replica := ReplicaEvents{Pod: key.pod, UID: key.uid, Live: live[key]}
 		if value, ok := maxima[key]; ok {
@@ -1165,8 +1176,13 @@ func (source *Source) EventsForIdentity(ctx context.Context, subject Subject, id
 			replica.Restarts = int64(math.Round(math.Max(0, value-baseline)))
 			events.Restarts += replica.Restarts
 		}
+		replica.OOMAvailable = replica.Restarts == 0 || terminationValues[key] > 0
+		if !replica.OOMAvailable {
+			events.OOMAvailable = false
+		}
 		if value, ok := oomValues[key]; ok && value > 0 {
 			replica.OOMKills = int64(math.Round(math.Max(1, value)))
+			replica.OOMAvailable = true
 			events.OOMKills += replica.OOMKills
 		}
 		if denominator, ok := periodValues[key]; ok && denominator > 0 {
@@ -1182,16 +1198,23 @@ func (source *Source) EventsForIdentity(ctx context.Context, subject Subject, id
 		ratio := func(value float64) float64 { return math.Min(1, math.Max(0, value)) }
 		if value, ok := cpuPressure[key]; ok {
 			replica.CPUPressureRatio = ratio(value)
+			replica.CPUPressureAvailable = true
 			events.PressureAvailable = true
+			events.CPUPressureAvailable = true
 			events.CPUPressureRatio = math.Max(events.CPUPressureRatio, replica.CPUPressureRatio)
 		}
 		if value, ok := cpuPressurePeak[key]; ok {
 			replica.CPUPressurePeakRatio = ratio(value)
+			replica.CPUPressureAvailable = true
+			events.PressureAvailable = true
+			events.CPUPressureAvailable = true
 			events.CPUPressurePeakRatio = math.Max(events.CPUPressurePeakRatio, replica.CPUPressurePeakRatio)
 		}
 		if value, ok := memoryPressurePeak[key]; ok {
 			replica.MemoryPressurePeakRatio = ratio(value)
+			replica.MemoryPressureAvailable = true
 			events.PressureAvailable = true
+			events.MemoryPressureAvailable = true
 			events.MemoryPressurePeakRatio = math.Max(events.MemoryPressurePeakRatio, replica.MemoryPressurePeakRatio)
 		}
 		events.Replicas = append(events.Replicas, replica)

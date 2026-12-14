@@ -25,6 +25,12 @@
     "replicaCount": { "type": "integer", "minimum": 1, "maximum": 1000 },
     "image": { "$ref": "#/definitions/image" },
     "imagePullSecrets": { "$ref": "#/definitions/imagePullSecrets" },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["openshift"],
+      "properties": { "openshift": { "type": "boolean" } }
+    },
     "operationMode": { "type": "string", "enum": ["observe", "recommend"], "description": "KubeRight is read-only in both modes; apply mode was removed." },
     "inventory": {
       "type": "object",

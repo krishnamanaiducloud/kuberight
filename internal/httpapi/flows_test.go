@@ -162,7 +162,7 @@ func healthyUsage(count int) *fakeUsage {
 			CPU:    steadySeries("cpu", "millicores", count, 200, 5*time.Minute),
 			Memory: steadySeries("memory", "bytes", count, 256<<20, 5*time.Minute),
 		},
-		events: usage.Events{Available: true},
+		events: usage.Events{Available: true, OOMAvailable: true},
 	}
 }
 
@@ -809,7 +809,7 @@ func TestTelemetryLabelsReviewRoute(t *testing.T) {
 
 func TestGenerateDryRunPreviewsWithoutStoring(t *testing.T) {
 	source := healthyUsage(600)
-	source.events = usage.Events{Available: true, ThrottlingAvailable: true, ThrottlingRatio: 0.2}
+	source.events = usage.Events{Available: true, OOMAvailable: true, ThrottlingAvailable: true, ThrottlingRatio: 0.2}
 	api := newTestAPI(t, func(cfg *config.Config) { cfg.OperationMode = config.ModeObserve }, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source})
 	response, body := api.do(t, http.MethodPost, "/api/v1/recommendations:generate", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","profile":"aggressive","dryRun":true}`)
 	if response.Code != http.StatusOK || body["dryRun"] != true {

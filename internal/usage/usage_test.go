@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -146,11 +147,42 @@ func TestEventsDistinguishUnknownFromZero(t *testing.T) {
 		return series(2.6), nil
 	}}
 	events, err = NewSource(present).Events(context.Background(), subject, Window{Duration: 24 * time.Hour})
-	if err != nil || !events.Available || events.Restarts != 3 || events.OOMKills != 1 || !events.ThrottlingAvailable || events.ThrottlingRatio != 0.08 {
+	if err != nil || !events.Available || !events.OOMAvailable || events.Restarts != 3 || events.OOMKills != 1 || !events.ThrottlingAvailable || events.ThrottlingRatio != 0.08 {
 		t.Fatalf("events=%#v err=%v", events, err)
+	}
+	if !strings.Contains(strings.Join(present.expressions, "\n"), "kube_pod_container_status_last_terminated_timestamp") {
+		t.Fatalf("OOM classification must be bounded by termination timestamps: %v", present.expressions)
 	}
 	if !strings.Contains(present.expressions[0], "[86400s]") {
 		t.Fatalf("event lookback must match the window: %s", present.expressions[0])
+	}
+}
+
+func TestOOMExpressionRequiresTerminationTimestampInsideWindow(t *testing.T) {
+	end := time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)
+	window := Window{Duration: time.Hour, End: end}
+	expression := OOMExpression(subject, window)
+	if !strings.Contains(expression, "kube_pod_container_status_last_terminated_timestamp") || !strings.Contains(expression, strconv.FormatInt(end.Add(-window.Duration).Unix(), 10)) || !strings.Contains(expression, strconv.FormatInt(end.Unix(), 10)) {
+		t.Fatalf("OOM query does not enforce exact time bounds: %s", expression)
+	}
+}
+
+func TestEventsMarksOOMUnknownWhenRestartHasNoTimestampedReason(t *testing.T) {
+	fake := &fakeQuerier{respond: func(query metrics.RangeQuery) (metrics.RangeResult, error) {
+		switch {
+		case strings.Contains(query.Expression, "increase(kube_pod_container_status_restarts_total"):
+			return series(2), nil
+		case strings.Contains(query.Expression, "cfs_throttled"):
+			return metrics.RangeResult{NoData: true}, nil
+		case strings.Contains(query.Expression, "last_terminated_reason"):
+			return metrics.RangeResult{NoData: true}, nil
+		default:
+			return metrics.RangeResult{NoData: true}, nil
+		}
+	}}
+	events, err := NewSource(fake).Events(context.Background(), subject, Window{Duration: time.Hour})
+	if err != nil || !events.Available || events.OOMAvailable || events.OOMKills != 0 {
+		t.Fatalf("events=%+v err=%v, want restart history with unknown OOM classification", events, err)
 	}
 }
 

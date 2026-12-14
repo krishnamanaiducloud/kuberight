@@ -1,5 +1,7 @@
 # OpenShift profile. The image runs under any non-root UID the restricted SCC assigns.
 replicaCount: 1
+platform:
+  openshift: true
 # KubeRight finds OpenShift monitoring on its own (Thanos Querier, with the
 # pod's ServiceAccount token and service CA); this grants the read access.
 prometheus:

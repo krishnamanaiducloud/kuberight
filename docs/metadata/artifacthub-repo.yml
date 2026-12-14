@@ -1,0 +1,7 @@
+# OCI repository metadata for the KubeRight Helm chart.
+#
+# After adding oci://registry-1.docker.io/mohankrishna999/kuberight-helm in the
+# Artifact Hub control panel, copy the repository ID from its repository card
+# here to enable the Verified Publisher ownership check. Never reuse the ID
+# from another project (for example, Pipeline Atlas).
+repositoryID: ""
