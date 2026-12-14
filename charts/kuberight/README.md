@@ -8,8 +8,8 @@ action.
 > **Release status:** Chart `0.1.0-rc.13.1` packages app `0.1.0-rc.13`.
 > Production and debug images for RC.13 are published for amd64 and arm64;
 > WSL Trivy and Grype scans found zero vulnerabilities, and all four variants
-> passed health/readiness smoke checks. Artifact Hub listing and Verified
-> Publisher status are pending repository registration and metadata processing;
+> passed health/readiness smoke checks. The Artifact Hub repository is registered;
+> listing and Verified Publisher status are pending metadata processing.
 > keyless release signing has not completed.
 > Production readiness remains **not established**. Review the
 > [production readiness report](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md)

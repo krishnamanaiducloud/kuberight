@@ -66,10 +66,12 @@ sha256sum "release-chart/kuberight-${CHART_VERSION}.tgz" \
 helm push "release-chart/kuberight-${CHART_VERSION}.tgz" \
   oci://registry-1.docker.io/mohankrishna999
 
-# Publish OCI repository metadata after ORAS is installed and registry auth is set:
+# Publish OCI repository metadata after ORAS is installed and registry auth is set.
+# The layer filename must be at the repository root, so run it from docs/metadata:
+cd docs/metadata
 oras push registry-1.docker.io/mohankrishna999/kuberight:artifacthub.io \
   --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
-  docs/metadata/artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
+  artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
 ```
 
 The Artifact Hub repository ID is assigned only after the repository is added
@@ -95,9 +97,12 @@ Chart `0.1.0-rc.13.1` passed strict Helm lint and is published at OCI digest
 It was pulled back and byte-compared with the WSL package. WSL did not produce
 the GitHub Actions keyless release signature.
 
-Register KubeRight's OCI repository in Artifact Hub and set its own repository
-ID before publishing the Verified Publisher metadata. The badge remains **NOT ESTABLISHED** until Artifact Hub processes
-that metadata. Production readiness is not established. Do not
+KubeRight's OCI repository is registered with Artifact Hub ID
+`5f8a019b-c5aa-480b-b2e9-53756846a757`. Metadata was pushed at OCI digest
+`sha256:a44ba16fa9c46ed1234debf0901d2630a7ad090e2ff1b10f0c693be570454e82`;
+the root `artifacthub-repo.yml` layer was pulled back and byte-compared. Its
+Verified Publisher badge is pending Artifact Hub processing. Production
+readiness is not established. Do not
 describe the chart as production certified. Current known gaps and evidence
 are linked from the
 [chart README](../charts/kuberight/README.md) and

@@ -42,10 +42,11 @@ the GitHub keyless release signature or a successful hosted promotion. Chart
 `0.1.0-rc.13.1` is published at OCI digest
 `sha256:85e08241f3e29bc50cb4a3ac74410626ed3bb00fe97484ea93b397fd2c9a8fff`;
 it was pulled back and byte-compared with the package. Production readiness
-remains **not established**. The Artifact Hub repository is not registered for
-KubeRight, its `repositoryID` remains empty, and Verified Publisher is **NOT
-ESTABLISHED** until registration, metadata publication, and Artifact Hub
-processing succeed.
+remains **not established**. The Artifact Hub repository is registered with ID
+`5f8a019b-c5aa-480b-b2e9-53756846a757`. Its root-layer metadata artifact was
+published and byte-verified at digest
+`sha256:a44ba16fa9c46ed1234debf0901d2630a7ad090e2ff1b10f0c693be570454e82`;
+Verified Publisher is pending Artifact Hub processing.
 
 **Working-tree validation (2026-12-13; dirty tree based on `3fea6ba`):** Frontend `npm ci`, lint, TypeScript type-check, all 61 unit tests, production build, and `npm audit --audit-level=low` pass (zero findings). Go race tests pass across `./cmd/...` and `./internal/...` with PostgreSQL integration enabled; aggregate statement coverage is 76.4%. `go vet` passes. Strict Helm lint, production/OpenShift profile renders, deterministic standalone manifest generation and `--check` pass. The held `rc.12` chart packages locally with matching chart version fields; the dashboard package and lockfile versions were also aligned, and lint/typecheck/build/npm audit were rerun. The installation and values guides were reconciled with the implementation: no in-app authentication, built-in Go forecasting, no-op inventory resync removed while old values/env are ignored, and private-by-default NetworkPolicy ingress. A fresh disposable Kind v1.37.0 deployment confirmed the default NetworkPolicy has no pod ingress peers and the documented port-forward still returns healthy `/healthz`; a second fresh Kind v1.37.0 deployment with Prometheus, kube-state-metrics, nginx, and a CPU worker exercised live inventory, metric integration, `/readyz`, and a dry-run recommendation. The sample nginx and KubeRight readiness endpoints returned HTTP 200; the sparse-history recommendation regression was fixed and passed the HTTP API race test. Both disposable clusters were deleted afterward. This remains local smoke evidence, not hosted CI evidence or recommendation-accuracy validation.
 
