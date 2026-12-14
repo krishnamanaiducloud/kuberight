@@ -136,7 +136,7 @@ export function AssessmentPanel({ assessment }: { assessment: Assessment }) {
           {' '}Growth confidence: {memoryRisk.growthConfidence}; limit estimate confidence: {memoryRisk.limitConfidence}.
           {' '}This trend may indicate a leak but cannot confirm one. A linear crossing is not a guaranteed OOM time.
         </Alert>
-        <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
+        <Stack direction="row" flexWrap="wrap" sx={{ mt: 1, gap: 1 }}>
           <Chip size="small" variant="outlined" label={`Growth ${formatBytes(Math.abs(memoryRisk.growthBytesPerDay))}/day${memoryRisk.growthBytesPerDay < 0 ? ' decrease' : ' increase'}`} />
           <Chip size="small" variant="outlined" label={`Current ${formatBytes(memoryRisk.currentBytes)}`} />
           <Chip size="small" variant="outlined" label={`Peak ${formatBytes(memoryRisk.peakBytes)}`} />
