@@ -12,11 +12,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.12
+    helm.sh/chart: kuberight-0.1.0-rc.13
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.12"
+    app.kubernetes.io/version: "0.1.0-rc.13"
     app.kubernetes.io/component: server
 spec:
   podSelector:
@@ -35,11 +35,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.12
+    helm.sh/chart: kuberight-0.1.0-rc.13
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.12"
+    app.kubernetes.io/version: "0.1.0-rc.13"
     app.kubernetes.io/component: server
 spec:
   maxUnavailable: 1
@@ -56,11 +56,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.12
+    helm.sh/chart: kuberight-0.1.0-rc.13
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.12"
+    app.kubernetes.io/version: "0.1.0-rc.13"
     app.kubernetes.io/component: server
 automountServiceAccountToken: true
 ---
@@ -71,11 +71,11 @@ metadata:
   name: kuberight-workloads
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.12
+    helm.sh/chart: kuberight-0.1.0-rc.13
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.12"
+    app.kubernetes.io/version: "0.1.0-rc.13"
     app.kubernetes.io/component: server
 rules:
   # Pod ownerReferences attribute container metrics to exact controllers;
@@ -111,11 +111,11 @@ metadata:
   name: kuberight-workloads
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.12
+    helm.sh/chart: kuberight-0.1.0-rc.13
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.12"
+    app.kubernetes.io/version: "0.1.0-rc.13"
     app.kubernetes.io/component: server
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -133,11 +133,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.12
+    helm.sh/chart: kuberight-0.1.0-rc.13
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.12"
+    app.kubernetes.io/version: "0.1.0-rc.13"
     app.kubernetes.io/component: server
 spec:
   type: ClusterIP
@@ -158,11 +158,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.12
+    helm.sh/chart: kuberight-0.1.0-rc.13
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.12"
+    app.kubernetes.io/version: "0.1.0-rc.13"
     app.kubernetes.io/component: server
 spec:
   revisionHistoryLimit: 5
@@ -194,7 +194,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: kuberight
-          image: "docker.io/mohankrishna999/kuberight:0.1.0-rc.12"
+          image: "docker.io/mohankrishna999/kuberight:0.1.0-rc.13"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -313,11 +313,11 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.12
+    helm.sh/chart: kuberight-0.1.0-rc.13
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.12"
+    app.kubernetes.io/version: "0.1.0-rc.13"
     app.kubernetes.io/component: server
 spec:
   scaleTargetRef:
@@ -341,11 +341,11 @@ metadata:
   name: kuberight-migrate
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.12
+    helm.sh/chart: kuberight-0.1.0-rc.13
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "0.1.0-rc.12"
+    app.kubernetes.io/version: "0.1.0-rc.13"
     app.kubernetes.io/component: migration
   annotations:
     helm.sh/hook: pre-install,pre-upgrade
@@ -357,11 +357,11 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: kuberight-0.1.0-rc.12
+        helm.sh/chart: kuberight-0.1.0-rc.13
         app.kubernetes.io/name: kuberight
         app.kubernetes.io/instance: kuberight
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "0.1.0-rc.12"
+        app.kubernetes.io/version: "0.1.0-rc.13"
         app.kubernetes.io/component: migration
     spec:
       automountServiceAccountToken: false
@@ -372,7 +372,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: migrate
-          image: "docker.io/mohankrishna999/kuberight:0.1.0-rc.12"
+          image: "docker.io/mohankrishna999/kuberight:0.1.0-rc.13"
           imagePullPolicy: IfNotPresent
           args: ["migrate"]
           securityContext:
