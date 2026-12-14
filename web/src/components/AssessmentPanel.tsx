@@ -29,6 +29,11 @@ const checkLabel: Record<CheckStatus, string> = { pass: 'Pass', fail: 'Fail', ad
 
 const share = (value?: number) => (value === undefined ? '—' : `${(value * 100).toFixed(value < 0.1 ? 1 : 0)}%`)
 const margin = (value: number) => `${Math.round(value * 100)}%`
+const duration = (seconds?: number) => {
+  if (seconds === undefined || !Number.isFinite(seconds)) return 'unavailable'
+  const hours = seconds / 3600
+  return hours >= 48 ? `${(hours / 24).toFixed(1)} days` : `${hours.toFixed(1)} hours`
+}
 // Long evidence chips wrap on narrow screens instead of being cut off with an ellipsis.
 const wrappingChip = { height: 'auto', maxWidth: '100%', '& .MuiChip-label': { whiteSpace: 'normal', overflowWrap: 'anywhere', py: 0.25 } }
 
@@ -56,6 +61,8 @@ export function AssessmentPanel({ assessment }: { assessment: Assessment }) {
   const text = statusText[assessment.status]
   const savings = assessment.expectedSavings
   const forecast = assessment.forecast
+  const memoryRisk = assessment.memoryRisk
+  const memoryRiskTone = memoryRisk.limitSeverity === 'critical' ? 'error' : memoryRisk.growthClassification === 'suspicious_growth' || memoryRisk.limitSeverity === 'high' ? 'warning' : 'info'
   return (
     <Stack sx={{ gap: 2 }}>
       <Alert severity={text.severity} variant="outlined">
@@ -111,6 +118,40 @@ export function AssessmentPanel({ assessment }: { assessment: Assessment }) {
               label={`${forecast.source === 'ml' ? 'ML' : 'Trend'} forecast ${formatMillicores(forecast.cpuMilli)} CPU${forecast.cpuUpperMilli ? ` (≤ ${formatMillicores(forecast.cpuUpperMilli)})` : ''} over ${forecast.horizon}${forecast.empiricalCoverage !== undefined ? `, ${share(forecast.empiricalCoverage)} held-out coverage` : ''}${forecast.usedForSizing ? ' · used for sizing' : ''}`} />
           )}
         </Stack>
+      </Section>
+
+      <Section title="Memory growth and limit risk">
+        <Alert severity={memoryRiskTone} variant="outlined">
+          <AlertTitle>
+            {memoryRisk.growthClassification === 'suspicious_growth' ? 'Sustained memory growth detected' : memoryRisk.growthClassification === 'stable_or_unconfirmed' ? 'No significant growth trend detected' : 'Memory growth evidence is insufficient'}
+            {' · '}limit status: {memoryRisk.limitStatus.replaceAll('_', ' ')}
+          </AlertTitle>
+          {memoryRisk.timeToLimitSeconds !== undefined
+            ? `Linear estimate: about ${duration(memoryRisk.timeToLimitSeconds)} to the configured limit; approximate slope range ${duration(memoryRisk.fastBoundSeconds)} to ${duration(memoryRisk.slowBoundSeconds)}.`
+            : memoryRisk.limitStatus === 'no_limit_configured'
+              ? 'No memory limit is configured, so time-to-limit cannot be estimated.'
+              : memoryRisk.limitStatus === 'sample_at_or_above_limit'
+                ? 'The latest working-set sample reached or exceeded the configured limit.'
+                : 'No defensible time-to-limit estimate is available from this history.'}
+          {' '}Growth confidence: {memoryRisk.growthConfidence}; limit estimate confidence: {memoryRisk.limitConfidence}.
+          {' '}This trend may indicate a leak but cannot confirm one. A linear crossing is not a guaranteed OOM time.
+        </Alert>
+        <Stack direction="row" sx={{ mt: 1, gap: 1, flexWrap: 'wrap' }}>
+          <Chip size="small" variant="outlined" label={`Growth ${formatBytes(Math.abs(memoryRisk.growthBytesPerDay))}/day${memoryRisk.growthBytesPerDay < 0 ? ' decrease' : ' increase'}`} />
+          <Chip size="small" variant="outlined" label={`Current ${formatBytes(memoryRisk.currentBytes)}`} />
+          <Chip size="small" variant="outlined" label={`Peak ${formatBytes(memoryRisk.peakBytes)}`} />
+          <Chip size="small" variant="outlined" label={`Limit ${memoryRisk.limitBytes > 0 ? formatBytes(memoryRisk.limitBytes) : 'not set'}`} />
+          <Chip size="small" variant="outlined" label={`Headroom ${formatBytes(memoryRisk.headroomBytes)}`} />
+          <Chip size="small" variant="outlined" label={memoryRisk.oomHistoryAvailable ? `Containers with OOM termination ${memoryRisk.oomKills}` : 'OOM history unavailable'} />
+          <Chip size="small" variant="outlined" label={`Memory PSI ${memoryRisk.memoryPressureAvailable ? `${share(memoryRisk.memoryPressurePeakRatio)} peak reclaim stall` : 'unavailable'}`} />
+          <Chip size="small" variant="outlined" label={`Trend R² ${memoryRisk.trendRSquared.toFixed(2)} · ${duration(memoryRisk.observationSeconds)} observed`} />
+        </Stack>
+        {(memoryRisk.supportingEvidence.length > 0 || memoryRisk.contradictoryEvidence.length > 0) && (
+          <Box component="ul" sx={{ mt: 1, mb: 0, pl: 2.5 }}>
+            {memoryRisk.supportingEvidence.map((item) => <li key={`support-${item}`}><Typography variant="body2">Evidence: {item}</Typography></li>)}
+            {memoryRisk.contradictoryEvidence.map((item) => <li key={`limit-${item}`}><Typography variant="body2" color="text.secondary">Limitation: {item}</Typography></li>)}
+          </Box>
+        )}
       </Section>
 
       <Section title="Compatibility checks">

@@ -4,7 +4,27 @@
 
 KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a single Go service that serves the API, the React dashboard, recommendations, diagnostics, and a built-in forecasting engine, installed with a Helm chart or standalone manifests. It needs only an existing Prometheus.
 
-> **Release candidate:** the source candidate passes its pull-request quality gates, but no signed release has been published yet. A source checkout, chart version, or Dockerfile is not evidence that an image exists. Verify a signed release and its digest before deploying.
+> **Held release candidate:** the working tree targets `0.1.0-rc.12`; the latest published production and debug images are `0.1.0-rc.11`. This working tree has not passed hosted CI and no signed `rc.12` release exists. Verify a signed release and its digest before deploying; a source checkout, chart version, or Dockerfile is not proof an image exists.
+
+## Helm chart
+
+The chart requires Kubernetes 1.35 or newer and Helm 3.8 or newer. Its complete
+installation guide, prerequisites, profiles, secret setup, upgrades, security
+notes, and known limits are in [charts/kuberight/README.md](charts/kuberight/README.md).
+The current OCI chart reference is `oci://registry-1.docker.io/mohankrishna999/kuberight`;
+Artifact Hub is the catalog and the OCI registry supplies the package. Publish
+only after the reviewed release workflow and zero-vulnerability scans pass.
+See [Helm chart publishing](docs/helm-publishing.md) for maintainer steps.
+
+```sh
+helm registry login registry-1.docker.io -u <dockerhub-username>
+helm upgrade --install kuberight \
+  oci://registry-1.docker.io/mohankrishna999/kuberight \
+  --version 0.1.0-rc.12 --namespace kuberight --create-namespace
+```
+
+RC.12 remains HELD; the chart is not a claim of production readiness. Review
+the production readiness and known limitations reports before evaluating it.
 
 ## What works today
 
@@ -15,7 +35,8 @@ KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a s
 - Saturation awareness: on cgroup v2 nodes with Kubernetes 1.34 or later, cAdvisor exports pressure stall information (PSI). Tasks that wait for a CPU indicate saturation even when usage looks low, for example on a busy node or with no CPU limit. KubeRight does not reduce CPU when tasks wait 5% of the time overall or 10% in peak intervals. At 20% or more it raises the CPU request by 25%. It does not reduce memory when tasks stall on memory reclaim 5% of the time in peak intervals. Without PSI series, these checks are skipped and the other signals apply.
 - A fleet hotspot view ranks workload containers by sustained and peak throttling, CPU-limit pinning, and peak-to-median spike ratio. Spike analysis distinguishes rare, frequent, and daily recurring bursts; frequent bursts size from P99 and keep CPU-limit headroom.
 - Validated values: every recommendation is backtested against the observed history, showing how often usage would have exceeded the current and the recommended requests and limits. A recommended memory limit always keeps 10% headroom above the observed peak, so it would not have caused an OOM kill.
-- Trend-aware sizing: a sustained rising trend (linear fit over at least a day, R² ≥ 0.5, ≥ 2% per day) is projected over a configurable horizon. Growing memory is never reduced and is flagged as a possible leak.
+- Trend-aware sizing: a sustained rising trend (linear fit over at least a day, R² ≥ 0.5, ≥ 2% per day) is projected over a configurable horizon. Growing memory is never reduced and may be flagged as suspicious growth; this is a trend safeguard, not leak detection or a confirmed diagnosis.
+- Memory risk assessment: recommendations show working-set growth evidence, memory PSI availability, OOM impact, and a guarded linear time-to-limit estimate with approximate slope bounds when history, limit, trend, continuity, and replica-quality checks pass. It does not predict OOM probability or guarantee the crossing time; this estimate is not yet validated against Kubernetes container traces.
 - Rollout-aware windows: when a Deployment rollout shifts CPU by 25% or more, only post-rollout samples are used, or reductions are blocked if too few remain.
 - Correlated signals per container: CPU, throttling, memory, replicas, and optional application latency and request rate on one time axis. Restarts, OOM kills, and rollouts are marked on every chart, with Pearson correlations and findings such as "latency follows throttling".
 - A correlation analysis view that reports association, never causation: Pearson and Spearman coefficients with confidence intervals and autocorrelation-adjusted significance, lead/lag detection, change points matched to rollouts and scaling events, and before/after comparisons. See [correlation analysis and recommendation accuracy](#correlation-analysis-and-recommendation-accuracy).
@@ -44,7 +65,9 @@ KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a s
 KubeRight does **not**:
 
 - ingest cloud billing or provide a complete FinOps ledger;
-- register remote clusters.
+- register remote clusters;
+- confirm memory leaks, predict OOM probability, or provide a calibrated time-to-limit forecast. The assessment does expose a guarded linear working-set crossing estimate when sustained growth, history, attribution, and limit evidence pass; this first version has synthetic regression coverage only and is not a guarantee of OOM timing.
+- collect runtime heap/GC/native-memory metrics or provide runtime-specific diagnostics beyond JVM-aware sizing constraints.
 
 It never changes workloads: its ServiceAccount can only read them (see [read-only by design](#read-only-by-design)). With the PostgreSQL store, webhook delivery is durable; without it, the delivery queue is process-local. See [known limitations](docs/known-limitations.md) before evaluating it for production.
 
@@ -513,11 +536,11 @@ The Analyze dialog reports each container as one of: recommendation created, alr
 
 **No forecast?** A forecast needs at least 48 samples with no gap longer than three steps, and no fewer samples than the horizon. That is 48 hours for hourly forecasts and 48 days for 30- and 90-day forecasts. The error says how many samples exist. On OpenShift, platform Prometheus keeps 15 days by default.
 
-**A shell for debugging.** The production image has no shell. Build the debug variant, which adds a BusyBox shell (`/busybox/sh`) and still runs as non-root, with `docker build --target debug -t <registry>/kuberight:<version>-debug .`. Then attach it to the running pod without restarting it, or start a copy on OpenShift:
+**A shell for debugging.** The production image has no shell. Build the debug variant, which adds a BusyBox shell (`/bin/sh`) and still runs as non-root, with `docker build --target debug -t <registry>/kuberight:<version>-debug .`. Then attach it to the running pod without restarting it, or start a copy on OpenShift:
 
 ```sh
-kubectl debug -n kuberight -it deploy/kuberight --image=<registry>/kuberight:<version>-debug --target=kuberight -- /busybox/sh
-oc debug -n kuberight deploy/kuberight --image=<registry>/kuberight:<version>-debug -- /busybox/sh
+kubectl debug -n kuberight -it deploy/kuberight --image=<registry>/kuberight:<version>-debug --target=kuberight -- /bin/sh
+oc debug -n kuberight deploy/kuberight --image=<registry>/kuberight:<version>-debug -- /bin/sh
 ```
 
 Ephemeral containers need permission to update `pods/ephemeralcontainers`. Never run the debug image as the regular Deployment.

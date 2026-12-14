@@ -66,6 +66,7 @@ type replayPod struct {
 	cpuMilli                    func(time.Time) float64
 	memoryBytes                 float64
 	noCAdvisor, noKSM, oom      bool
+	oomAt                       time.Time
 	reportFrom, reportTo        time.Time
 	throttled                   float64
 	// cpuPressure and memoryPressure are the fractions of time tasks wait
@@ -98,12 +99,22 @@ func (fixture *replayFixture) pod(pod replayPod) {
 		// The kubelet acknowledges a pod a few seconds after it is created.
 		fixture.add("kube_pod_start_time", map[string]string{"namespace": namespace, "pod": pod.name, "uid": pod.uid}, ksmFrom, pod.to, constant(float64(pod.from.Add(3*time.Second).Unix())))
 		fixture.add("kube_pod_status_phase", map[string]string{"namespace": namespace, "pod": pod.name, "uid": pod.uid, "phase": "Running"}, ksmFrom, pod.to, constant(1))
-		fixture.add("kube_pod_container_status_restarts_total", map[string]string{"namespace": namespace, "pod": pod.name, "uid": pod.uid, "container": "app"}, ksmFrom, pod.to, constant(0))
+		restarts := constant(0)
+		if pod.oom && !pod.oomAt.IsZero() {
+			restarts = func(at time.Time) float64 {
+				if !at.Before(pod.oomAt) {
+					return 1
+				}
+				return 0
+			}
+		}
+		fixture.add("kube_pod_container_status_restarts_total", map[string]string{"namespace": namespace, "pod": pod.name, "uid": pod.uid, "container": "app"}, ksmFrom, pod.to, restarts)
 		if pod.cpuRequestCores > 0 {
 			fixture.add("kube_pod_container_resource_requests", map[string]string{"namespace": namespace, "pod": pod.name, "uid": pod.uid, "container": "app", "resource": "cpu", "unit": "core"}, ksmFrom, pod.to, constant(pod.cpuRequestCores))
 		}
 		if pod.oom {
 			fixture.add("kube_pod_container_status_last_terminated_reason", map[string]string{"namespace": namespace, "pod": pod.name, "uid": pod.uid, "container": "app", "reason": "OOMKilled"}, ksmFrom, pod.to, constant(1))
+			fixture.add("kube_pod_container_status_last_terminated_timestamp", map[string]string{"namespace": namespace, "pod": pod.name, "uid": pod.uid, "container": "app"}, ksmFrom, pod.to, constant(float64(pod.oomAt.Unix())))
 		}
 	}
 	if pod.noCAdvisor {
@@ -172,7 +183,10 @@ func buildReplayFixture() *replayFixture {
 	// steady: three replicas report for the whole window.
 	fixture.replicaSet("steady", "steady-aaaa1", replayCreated, replayOrigin, replayEnd)
 	fixture.desired("Deployment", "deployment", "steady", replayOrigin, replayEnd, constant(3))
-	all(steadyPods("steady", "aaaa1", 3, replayOrigin, replayEnd, 200))
+	steady := steadyPods("steady", "aaaa1", 3, replayOrigin, replayEnd, 200)
+	steady[0].oom = true
+	steady[0].oomAt = replayStart.Add(-time.Hour) // Persistent reason must not count as a current-window OOM.
+	all(steady)
 
 	// rollout: revision one runs until the middle, revision two afterwards.
 	// The first revision used 900m and one of its pods was OOM-killed; both
@@ -182,6 +196,7 @@ func buildReplayFixture() *replayFixture {
 	fixture.desired("Deployment", "deployment", "rollout", replayOrigin, replayEnd, constant(2))
 	old := steadyPods("rollout", "aaaa1", 2, replayOrigin, replayMiddle.Add(2*time.Minute), 900)
 	old[0].oom = true
+	old[0].oomAt = replayMiddle
 	old[1].cpuPressure, old[1].memoryPressure = 0.3, 0.1
 	all(old, steadyPods("rollout", "bbbb2", 2, replayMiddle.Add(-2*time.Minute), replayEnd, 300))
 

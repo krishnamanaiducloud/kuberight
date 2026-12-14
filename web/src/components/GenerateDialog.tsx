@@ -39,14 +39,15 @@ function PreviewPanel({ preview }: { preview: RecommendationPreview }) {
       <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
         <Chip size="small" variant="outlined" color={riskColor[recommendation.risk]} label={`Risk: ${recommendation.risk}`} />
         <Chip size="small" variant="outlined" label={`Confidence: ${recommendation.confidence} (${Math.round(recommendation.confidenceScore * 100)}%)`} />
-        {events.available && events.oomKills > 0 && <Chip size="small" variant="outlined" color="error" label={`${events.oomKills} OOM kill${events.oomKills === 1 ? '' : 's'}`} />}
+        {events.available && events.oomKills > 0 && <Chip size="small" variant="outlined" color="error" label={`${events.oomKills} container${events.oomKills === 1 ? '' : 's'} with OOM termination`} />}
+        {events.available && events.oomAvailable === false && <Chip size="small" variant="outlined" color="warning" label="OOM history unavailable for restarted containers" />}
       </Stack>
       <CpuBehaviorChips
         throttling={events.throttlingAvailable ? events.throttlingRatio : undefined}
         throttlingPeak={events.throttlingAvailable ? events.throttlingPeakRatio : undefined}
-        cpuPressure={events.pressureAvailable ? events.cpuPressureRatio ?? 0 : undefined}
-        cpuPressurePeak={events.pressureAvailable ? events.cpuPressurePeakRatio ?? 0 : undefined}
-        memoryPressurePeak={events.pressureAvailable ? events.memoryPressurePeakRatio ?? 0 : undefined}
+        cpuPressure={(events.cpuPressureAvailable ?? events.pressureAvailable) ? events.cpuPressureRatio ?? 0 : undefined}
+        cpuPressurePeak={(events.cpuPressureAvailable ?? events.pressureAvailable) ? events.cpuPressurePeakRatio ?? 0 : undefined}
+        memoryPressurePeak={(events.memoryPressureAvailable ?? events.pressureAvailable) ? events.memoryPressurePeakRatio ?? 0 : undefined}
         pinned={recommendation.cpuLimitPinned}
         spikes={recommendation.spikes}
       />

@@ -1,5 +1,12 @@
 # Release status
 
+## Current held source candidate (2026-12-14)
+
+- Candidate: `0.1.0-rc.12`; chart, app, and dashboard package versions are aligned.
+- Status: HELD pending the complete hosted validation run on the combined RC12 revision and the signed release pipeline. No RC12 image, chart package, GitHub release, or Artifact Hub listing is published yet.
+- RC11 remains the latest published image candidate; see the historical verification below. RC12 release notes and current production readiness evidence are in [production readiness](PRODUCTION-READINESS.md) and [validation evidence](VALIDATION-EVIDENCE.md).
+- Artifact Hub requires registering the chart's OCI repository after its first verified publication; the repository metadata template must use the new repository ID issued by Artifact Hub.
+
 - Candidate: `0.1.0-rc.11`, published from a local build (below); read-only, one application Deployment, built-in forecasting, no sign-in (like Goldilocks)
 - Status: release candidate; see [production readiness](PRODUCTION-READINESS.md) (87/100)
 - Previous releases: `0.1.0-rc.10` to `0.1.0-rc.6` (local builds, below) and `v0.1.0-rc.4` (release workflow, 2026-11-19)

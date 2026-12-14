@@ -2,16 +2,27 @@ apiVersion: v2
 name: kuberight
 description: Kubernetes-native resource recommendation platform
 type: application
-version: 0.1.0-rc.11
-appVersion: "0.1.0-rc.11"
+version: 0.1.0-rc.12
+appVersion: "0.1.0-rc.12"
 kubeVersion: ">=1.35.0-0"
 home: https://github.com/krishnamanaiducloud/kuberight
 sources:
   - https://github.com/krishnamanaiducloud/kuberight
 maintainers:
   - name: KubeRight maintainers
+icon: https://raw.githubusercontent.com/krishnamanaiducloud/kuberight/main/web/public/favicon.svg
 annotations:
   artifacthub.io/license: Apache-2.0
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://github.com/krishnamanaiducloud/kuberight/blob/main/charts/kuberight/README.md
+    - name: Source
+      url: https://github.com/krishnamanaiducloud/kuberight
+    - name: Production readiness
+      url: https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md
+  artifacthub.io/images: |
+    - name: kuberight
+      image: docker.io/mohankrishna999/kuberight:0.1.0-rc.12
   artifacthub.io/changes: |
-    - kind: added
-      description: Initial development chart with secure workload defaults.
+    - kind: changed
+      description: RC.12 chart documentation, OCI distribution, secure default configuration, and read-only inventory.

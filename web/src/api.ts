@@ -153,9 +153,12 @@ export type ReplicaEvents = {
   uid: string
   restarts: number
   oomKills: number
+  oomAvailable?: boolean
   throttlingAvailable: boolean
   throttlingRatio: number
   throttlingPeakRatio: number
+  cpuPressureAvailable?: boolean
+  memoryPressureAvailable?: boolean
   cpuPressureRatio?: number
   cpuPressurePeakRatio?: number
   memoryPressurePeakRatio?: number
@@ -185,6 +188,9 @@ export type RecommendationRecord = {
   burstable: boolean
   cpuThrottlingRatio?: number
   cpuThrottlingPeakRatio?: number
+  cpuThrottlingAvailable?: boolean
+  cpuPressureAvailable?: boolean
+  memoryPressureAvailable?: boolean
   cpuPressureRatio?: number
   cpuPressurePeakRatio?: number
   memoryPressurePeakRatio?: number
@@ -233,6 +239,33 @@ export type CheckStatus = 'pass' | 'fail' | 'adjusted' | 'unknown' | 'not_applic
 export type Quantities = { cpuRequest: string; cpuLimit?: string; memoryRequest: string; memoryLimit?: string }
 export type MarginBreakdown = { base: number; variability: number; burst: number; uncertainty: number; criticality: number; total: number }
 export type WindowCheck = { window: string; samples: number; cpuOverRequest?: number; memoryOverRequest?: number; memoryOverLimit?: number; passed: boolean; detail?: string }
+export type MemoryRisk = {
+  growthClassification: 'insufficient_data' | 'stable_or_unconfirmed' | 'suspicious_growth'
+  growthConfidence: 'low' | 'medium' | 'high'
+  growthSeverity: 'unknown' | 'info' | 'warning'
+  growthBytesPerDay: number
+  growthPercentPerDay: number
+  trendRSquared: number
+  observationSeconds: number
+  oomKills: number
+  oomHistoryAvailable: boolean
+  memoryPressureAvailable: boolean
+  memoryPressurePeakRatio: number
+  limitStatus: 'no_limit_configured' | 'insufficient_data' | 'sample_at_or_above_limit' | 'oom_observed' | 'no_significant_growth' | 'history_discontinuous' | 'growth_uncertainty_too_high' | 'estimated_linear_crossing'
+  limitConfidence: 'low' | 'medium' | 'high'
+  limitSeverity: 'unknown' | 'low' | 'medium' | 'high' | 'critical'
+  currentBytes: number
+  peakBytes: number
+  limitBytes: number
+  headroomBytes: number
+  timeToLimitSeconds?: number
+  fastBoundSeconds?: number
+  slowBoundSeconds?: number
+  model?: string
+  supportingEvidence: string[]
+  contradictoryEvidence: string[]
+  limitations: string[]
+}
 export type HPAImpact = {
   targetUtilization: number
   currentUtilization: number
@@ -262,6 +295,7 @@ export type Assessment = {
   autoscaling: { hpa?: HPAImpact; keda?: string; vpa?: string }
   workload?: { replicas: number; podCurrentCpuMilli: number; podRecommendedCpuMilli: number; podCurrentMemoryBytes: number; podRecommendedMemoryBytes: number; totalCurrentCpuMilli: number; totalRecommendedCpuMilli: number; totalCurrentMemoryBytes: number; totalRecommendedMemoryBytes: number; approximate?: boolean }
   forecast?: { source: 'ml' | 'trend'; horizon: string; cpuMilli: number; cpuUpperMilli?: number; memoryBytes: number; memoryUpperBytes?: number; intervalLevel?: number; empiricalCoverage?: number; calibrated: boolean; usedForSizing: boolean }
+  memoryRisk: MemoryRisk
   expectedSavings: { cpuMilli: number; memoryBytes: number }
   validFor: string
   validForSeconds: number
@@ -508,7 +542,7 @@ export type RecommendationPreview = {
   source?: 'prometheus'
   window: string
   step: string
-  events: { available: boolean; restarts: number; oomKills: number; throttlingAvailable: boolean; throttlingRatio: number; throttlingPeakRatio: number; pressureAvailable?: boolean; cpuPressureRatio?: number; cpuPressurePeakRatio?: number; memoryPressurePeakRatio?: number; replicas?: ReplicaEvents[] }
+  events: { available: boolean; restarts: number; oomKills: number; oomAvailable?: boolean; throttlingAvailable: boolean; throttlingRatio: number; throttlingPeakRatio: number; pressureAvailable?: boolean; cpuPressureAvailable?: boolean; memoryPressureAvailable?: boolean; cpuPressureRatio?: number; cpuPressurePeakRatio?: number; memoryPressurePeakRatio?: number; replicas?: ReplicaEvents[] }
 }
 
 export type EfficiencyRow = {

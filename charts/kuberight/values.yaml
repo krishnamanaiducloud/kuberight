@@ -16,13 +16,18 @@ namespace:
 replicaCount: 1
 
 image:
-  repository: mohankrishna999/kuberight
+  repository: docker.io/mohankrishna999/kuberight
   # Empty means Chart.appVersion. Release workflows publish immutable semver tags.
   tag: ""
   digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
+
+# The OpenShift profile sets this true so the restricted SCC can choose its
+# namespace-assigned UID and group instead of the fixed Linux image identity.
+platform:
+  openshift: false
 
 # observe: inventory and analysis only. recommend: also stores
 # recommendations and reviews. KubeRight never changes workloads in either.
@@ -37,7 +42,6 @@ inventory:
   enabled: true
   # Empty uses the release name as the stable cluster identity.
   clusterID: ""
-  resync: 10m
   qps: 50
   burst: 100
 
@@ -103,7 +107,7 @@ recommendations:
 # none; once any schedule exists, schedules are managed from the dashboard.
 defaultScanInterval: 6h
 
-# Usage lookback and resolution sent to the forecasting service.
+# Usage lookback and resolution for the built-in forecasting engine.
 forecasting:
   window: 336h
   step: 1h
@@ -238,6 +242,10 @@ podSecurityContext:
 securityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
+  # Matches the non-root identity configured in the distroless production image.
+  # The OpenShift profile omits these two fields and relies on the restricted SCC.
+  runAsUser: 65532
+  runAsGroup: 65532
   capabilities:
     drop:
       - ALL
@@ -308,8 +316,9 @@ runtimeClassName: ""
 
 networkPolicy:
   enabled: true
-  # Ingress is limited to same-namespace pods unless additional peers are supplied.
-  ingressFromSameNamespace: true
+  # Default-deny pod ingress. Add the trusted gateway and monitoring peers
+  # explicitly; same-namespace pods are not trusted automatically.
+  ingressFromSameNamespace: false
   ingress: []
   # Applied automatically when a ServiceMonitor is enabled. Adjust these selectors
   # to match the namespace and pods that run Prometheus in the target cluster.
@@ -323,7 +332,7 @@ networkPolicy:
   # The Kubernetes API server must be listed in kubernetesAPI.cidrs (its
   # endpoint addresses, for example from
   # `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes`),
-  # or the chart refuses to render. Prometheus, PostgreSQL, OpenCost, OIDC,
+  # or the chart refuses to render. Prometheus, PostgreSQL, OpenCost,
   # Git hosts, and webhooks need rules in egress.
   egressIsolation: false
   dns:

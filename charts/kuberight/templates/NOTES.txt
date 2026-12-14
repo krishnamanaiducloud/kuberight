@@ -5,8 +5,12 @@ Service:
   http://127.0.0.1:8080{{ .Values.basePath }}/
 
 KubeRight has no sign-in, like Goldilocks: anyone who can reach this release's Service, Route, or Ingress can read the cluster inventory and approve or reject recommendations. Keep it on port-forward, or restrict who can reach the Route or Ingress.
-{{- if and .Values.networkPolicy.enabled .Values.ingress.enabled }}
-IMPORTANT: networkPolicy permits same-namespace traffic by default. Add your ingress controller namespace/pod selectors to networkPolicy.ingress.
+{{- if and .Values.networkPolicy.enabled (or .Values.ingress.enabled .Values.route.enabled) }}
+{{- if .Values.networkPolicy.ingressFromSameNamespace }}
+IMPORTANT: networkPolicy permits traffic from every pod in this namespace. Add your ingress controller selectors and disable same-namespace access if it is not required.
+{{- else if not .Values.networkPolicy.ingress }}
+IMPORTANT: networkPolicy denies pod ingress by default. Add the trusted ingress controller namespace/pod selectors to networkPolicy.ingress.
+{{- end }}
 {{- end }}
 KubeRight is read-only: it never changes workloads. Apply approved recommendations through GitOps or your own deployment process.
 {{- if eq .Values.rbac.scope "cluster" }}
@@ -15,5 +19,9 @@ Cluster-wide read-only inventory RBAC is enabled. Review the rendered ClusterRol
 Inventory RBAC is namespace scoped to {{ .Release.Namespace }}.
 {{- end }}
 {{- if or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled }}
-WARNING: API horizontal scaling is unsupported in this preview. Recommendation, idempotency, and audit state is process-local, so replicas do not share a consistent store.
+{{- if .Values.database.enabled }}
+NOTE: API replicas share durable records through PostgreSQL. Size the database connection limit for the HPA maximum and database.maxConns.
+{{- else }}
+WARNING: API horizontal scaling requires database.enabled=true so replicas share recommendation, idempotency, review, and audit state.
+{{- end }}
 {{- end }}

@@ -2,6 +2,8 @@
 
 KubeRight is a release candidate, not a certified production release. The commands below describe the supplied packaging. Before installing, identify a successful release, inspect its quality-gate run, verify the image and chart signatures, and use the recorded immutable digests. Do not assume the chart's default tag exists.
 
+KubeRight has **no in-app sign-in or API authorization**. Anyone who can reach its Service, Route, or Ingress can read inventory and create or review recommendations; the audit trail records a single anonymous identity. Keep it private by default. If exposing it to users, restrict the route through a trusted identity-aware gateway and network policy. The gateway protects reachability; KubeRight does not consume the gateway's identity headers. Do not expose `/healthz`, `/readyz`, or `/metrics` publicly.
+
 ## Prerequisites
 
 - Kubernetes 1.35 or newer and `kubectl` access.
@@ -13,9 +15,7 @@ KubeRight is a release candidate, not a certified production release. The comman
 - Prometheus Operator CRDs only when `metrics.serviceMonitor.enabled` or `metrics.prometheusRule.enabled` is true.
 - OpenShift Route API only when `route.enabled` is true.
 
-Source image builds use digest-pinned official Node, Go, Python, and Ubuntu builders, a Google Distroless static backend runtime, and a Canonical chiselled Python ML runtime. The final images are shell-less and run as positive numeric non-root users. Treat base-digest changes as reviewed release changes and require both architecture gates before publication.
-
-The default authentication mode also requires the KubeRight service account to create `TokenReview` and `SubjectAccessReview` objects. The chart grants those review permissions when `rbac.create=true` and `rbac.authReviews=true`.
+The production image uses digest-pinned Node and Go builders and a distroless runtime. The separate troubleshooting image adds a BusyBox shell. Both images run as non-root. Treat base-digest changes as reviewed release changes and require both architecture gates before publication.
 
 ## Install with Helm
 
@@ -83,92 +83,22 @@ The `pre-install,pre-upgrade` hook runs the target image's `migrate` command wit
 
 When `database.migrate=false`, the chart creates no hook. Run the same target image's `migrate` command through a controlled one-shot Job before the Helm operation, then verify the recorded schema and continue. Do not use a different image version to migrate the database.
 
-## Grant API access
+## Network access and monitoring
 
-Kubernetes mode authenticates a bearer token and authorizes virtual resources in API group `kuberight.io`. Installation RBAC gives the service account permission to perform reviews; it intentionally does not grant a human or automation account access to the KubeRight API.
+The default Service is `ClusterIP`; Ingress and Route are disabled. The NetworkPolicy denies pod ingress by default; when a ServiceMonitor is enabled, its configured monitoring peers are allowed to scrape. For an external Ingress or Route, configure an identity-aware gateway and add only the controller's namespace/pod selectors under `networkPolicy.ingress`. Keep the Service private and do not rely on client-supplied identity headers. `networkPolicy.ingressFromSameNamespace=true` allows every pod in the release namespace and should only be used when all those workloads are trusted.
 
-For example, a cluster administrator can define a read-only role and bind it to a selected subject:
+`/metrics` is also unauthenticated. Keep it reachable only by the monitoring stack. If enabling `networkPolicy.egressIsolation`, add explicit DNS, Kubernetes API, Prometheus, PostgreSQL, OpenCost, Git host, and webhook rules required by your configuration; the chart rejects an egress-isolated configuration that omits the Kubernetes API.
 
-```yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: kuberight-api-viewer
-rules:
-  - apiGroups: ["kuberight.io"]
-    resources:
-      - version
-      - overview
-      - recommendations
-      - policies
-      - audit
-      - integrations
-      - clusters
-      - namespaces
-      - workloads
-      - metrics-history
-      - hotspots
-      - forecasts
-      - efficiency
-      - savings
-      - capacity
-      - autoscalers
-      - approvals
-      - gitops-changes
-    verbs: ["get", "list"]
-```
-
-Bind this role only to the intended user, group, or service account. Add `create` on `recommendations` for identities that may calculate/store recommendations, `create` on `forecasts` for forecast callers, and `update` on `recommendations/approval` for reviewers. A namespaced Role can authorize namespace-qualified requests, while routes without a namespace require cluster-scoped authorization.
-
-Obtain a suitable token from the cluster's supported identity flow. A short-lived service-account token can be created for testing:
-
-```sh
-TOKEN=$(kubectl -n <client-namespace> create token <client-service-account>)
-curl -H "Authorization: Bearer $TOKEN" \
-  http://127.0.0.1:8080/api/v1/overview
-```
-
-OpenShift OAuth and cluster-configured OIDC tokens can work when the Kubernetes API accepts them through `TokenReview`; KubeRight does not implement a separate OIDC verifier.
-
-## Development-only static authentication
-
-Create the secret before enabling static mode. This one token grants all application permissions and has no built-in expiry.
-
-```sh
-openssl rand -hex 32 | kubectl -n kuberight create secret generic kuberight-static-auth \
-  --from-file=token=/dev/stdin
-
-helm upgrade --install kuberight charts/kuberight \
-  --namespace kuberight \
-  --set auth.mode=static \
-  --set auth.staticToken.existingSecret=kuberight-static-auth \
-  --set-string image.digest='sha256:<verified-backend-digest>'
-```
-
-Do not place the token in a values file or command-line `--set` argument.
-
-## Optional ML service
-
-The chart can deploy the forecasting service. When both ML and Prometheus are configured, the Go API queries history and calls it through `POST /api/v1/forecasts`.
-
-```sh
-helm upgrade --install kuberight charts/kuberight \
-  --namespace kuberight \
-  --set ml.enabled=true \
-  --set-string image.digest='sha256:<verified-backend-digest>' \
-  --set-string ml.image.digest='sha256:<verified-ml-digest>'
-```
-
-Set `ml.apiKey.existingSecret` before allowing additional network clients. The chart injects the same key into the Go and ML pods. Model storage is ephemeral by default; `ml.persistence.enabled=true` mounts a persistent volume and requires `ml.persistence.signingKey.existingSecret` so artifacts are authenticated before loading. The store is single-writer in both modes, so the chart rejects multiple ML replicas and ML autoscaling.
+For cluster inventory, the KubeRight ServiceAccount needs its chart-managed list-only RBAC and a mounted ServiceAccount token. The default scope is the release namespace. The `cluster-wide.yaml` overlay grants broader read-only inventory access; review its ClusterRole before use.
 
 ## Profiles and platforms
 
 - `profiles/development.yaml` reduces protections for a disposable cluster.
-- `profiles/production.yaml` is an HA-shaped API baseline, not production certification. It requires the pre-created `kuberight-database` Secret, enables external PostgreSQL and its migration hook, starts two API replicas, configures an HPA range of 2-6, permits one unavailable replica, and requires zone spreading. Supply a separate migration Secret where possible and verify PostgreSQL capacity, at least two eligible topology domains, backups/restores, ingress/TLS, egress, monitoring, and downstream limits. ML remains a singleton.
+- `profiles/production.yaml` is an HA-shaped API baseline, not production certification. It requires the pre-created `kuberight-database` Secret, enables external PostgreSQL and its migration hook, starts two API replicas, configures an HPA range of 2-6, permits one unavailable replica, and requires zone spreading. Supply a separate migration Secret where possible and verify PostgreSQL capacity, at least two eligible topology domains, backups/restores, ingress/TLS, egress, monitoring, and downstream limits.
 - `profiles/openshift.yaml` renders an edge-terminated Route and non-root settings. Confirm the image and chart against the target SCC and cluster version before use.
 - `profiles/cluster-wide.yaml` grants cluster-wide read-only inventory permissions.
 
-The chart rejects `replicaCount > 1` or API autoscaling unless `database.enabled=true`. PostgreSQL shares recommendations, idempotency, reviews, policies, fleet and verification state, automation state, audit records, and the durable webhook outbox. It does not add an inventory cache or make the independent ML artifact store multi-writer. The chart always rejects `ml.replicaCount > 1` and ML autoscaling in the supplied topology.
+The chart rejects `replicaCount > 1` or API autoscaling unless `database.enabled=true`. PostgreSQL shares recommendations, idempotency, reviews, policies, fleet and verification state, automation state, audit records, and the durable webhook outbox. It does not add an inventory cache.
 
 Example OpenShift render and install:
 
@@ -247,7 +177,7 @@ kubectl apply --server-side --dry-run=server -f rendered.yaml
 helm upgrade kuberight charts/kuberight -n kuberight -f current-values.yaml --wait
 ```
 
-The pre-upgrade hook migrates PostgreSQL before new serving pods start. Verify the hook Job, serving-pod schema checks, readiness, authentication, inventory, and a low-impact analysis before accepting the deployment.
+The pre-upgrade hook migrates PostgreSQL before new serving pods start. Verify the hook Job, serving-pod schema checks, readiness, inventory, network access controls, and a low-impact analysis before accepting the deployment.
 
 Prefer rolling forward if application validation fails after a schema migration. Helm rollback changes Kubernetes resources but does **not** run migration down scripts, and the older binary rejects a newer schema. If a binary rollback is unavoidable, quiesce writes and follow a tested database procedure that restores the pre-upgrade backup to a separate/controlled database endpoint before reverting the application. Do not run embedded down SQL manually against production data without a separately verified recovery plan.
 

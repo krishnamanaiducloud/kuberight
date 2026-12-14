@@ -36,12 +36,22 @@ jobs:
           version=${tag#v}
           chart_version=$(awk '$1 == "version:" { gsub(/"/, "", $2); print $2; exit }' charts/kuberight/Chart.yaml)
           app_version=$(awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2; exit }' charts/kuberight/Chart.yaml)
+          dashboard_version=$(awk -F'"' '$2 == "version" { print $4; exit }' web/package.json)
+          dashboard_lock_version=$(awk -F'"' '$2 == "version" { print $4; exit }' web/package-lock.json)
           test "$version" = "$chart_version" || {
             echo "release tag $version does not match chart version $chart_version" >&2
             exit 1
           }
           test "$version" = "$app_version" || {
             echo "release tag $version does not match chart appVersion $app_version" >&2
+            exit 1
+          }
+          test "$version" = "$dashboard_version" || {
+            echo "release tag $version does not match dashboard package version $dashboard_version" >&2
+            exit 1
+          }
+          test "$version" = "$dashboard_lock_version" || {
+            echo "release tag $version does not match dashboard lockfile version $dashboard_lock_version" >&2
             exit 1
           }
           git merge-base --is-ancestor "$GITHUB_SHA" "origin/main" || {
@@ -263,13 +273,45 @@ jobs:
           version: v0.76.2
       - name: Block vulnerable release archives
         run: |
-          trivy image --input kuberight-linux-amd64.oci.tar --exit-code 1 --severity HIGH,CRITICAL --vuln-type os,library
-          trivy image --input kuberight-linux-arm64.oci.tar --exit-code 1 --severity HIGH,CRITICAL --vuln-type os,library
+          set -euo pipefail
+          trivy image --input kuberight-linux-amd64.oci.tar --exit-code 1 --severity UNKNOWN,CRITICAL,HIGH,MEDIUM,LOW --vuln-type os,library --format json --output kuberight-trivy-linux-amd64.json
+          trivy image --input kuberight-linux-arm64.oci.tar --exit-code 1 --severity UNKNOWN,CRITICAL,HIGH,MEDIUM,LOW --vuln-type os,library --format json --output kuberight-trivy-linux-arm64.json
+          for report in kuberight-trivy-linux-amd64.json kuberight-trivy-linux-arm64.json; do
+            count=$(jq '[.Results[]?.Vulnerabilities[]?] | length' "$report")
+            echo "$report: $count vulnerabilities"
+            test "$count" -eq 0
+          done
       - uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
       - name: Generate release SBOMs
         run: |
           syft oci-archive:kuberight-linux-amd64.oci.tar -o spdx-json=kuberight-linux-amd64.spdx.json
           syft oci-archive:kuberight-linux-arm64.oci.tar -o spdx-json=kuberight-linux-arm64.spdx.json
+      - name: Scan both SBOMs with Grype
+        uses: anchore/scan-action@82049099348cd4edcc94d22cafd8f1e9f8493321 # v7.4.3
+        with:
+          sbom: kuberight-linux-amd64.spdx.json
+          fail-build: false
+          output-format: json
+          output-file: grype-amd64.json
+      - name: Scan arm64 SBOM with Grype
+        uses: anchore/scan-action@82049099348cd4edcc94d22cafd8f1e9f8493321 # v7.4.3
+        with:
+          sbom: kuberight-linux-arm64.spdx.json
+          fail-build: false
+          output-format: json
+          output-file: grype-arm64.json
+      - name: Block all Grype findings
+        shell: bash
+        run: |
+          set -euo pipefail
+          for report in grype-amd64.json grype-arm64.json; do
+            if ! jq -e '((.matches // []) | length) == 0' "$report" >/dev/null; then
+              echo "Grype reported vulnerabilities in $report" >&2
+              jq -r '.matches[]? | [.vulnerability.id, .vulnerability.severity, .artifact.name, .artifact.version] | @tsv' "$report" >&2
+              exit 1
+            fi
+            echo "$report: 0 vulnerabilities"
+          done
       - name: Publish verified archives to release-scoped staging refs
         shell: bash
         run: |
@@ -420,6 +462,31 @@ jobs:
           test "sha256:$(skopeo inspect --raw "docker://$BACKEND_IMAGE:$VERSION" | sha256sum | awk '{print $1}')" = "$KUBERIGHT_DIGEST"
           docker buildx imagetools inspect "$BACKEND_IMAGE:$VERSION"
           printf '%s@%s\n' "$BACKEND_IMAGE" "$KUBERIGHT_DIGEST" > release-digests.txt
+      - name: Publish verified Helm chart to Docker Hub OCI
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          chart="release-chart/kuberight-${VERSION}.tgz"
+          test -s "$chart"
+          printf '%s' "$DOCKERHUB_TOKEN" | helm registry login registry-1.docker.io \
+            --username "$DOCKERHUB_USERNAME" --password-stdin
+          chart_ref=oci://registry-1.docker.io/mohankrishna999/kuberight
+          if helm pull "$chart_ref" --version "$VERSION" --destination /tmp/kuberight-chart-check 2>/tmp/kuberight-chart-pull.err; then
+            cmp -- "$chart" "/tmp/kuberight-chart-check/kuberight-${VERSION}.tgz"
+          elif grep -Eqi 'manifest unknown|name unknown|not found' /tmp/kuberight-chart-pull.err; then
+            helm push "$chart" oci://registry-1.docker.io/mohankrishna999
+          else
+            cat /tmp/kuberight-chart-pull.err >&2
+            exit 1
+          fi
+          helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
+            --version "$VERSION" | grep -Fx "version: $VERSION"
+          helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
+            --version "$VERSION" | grep -Fx "appVersion: $VERSION"
+          helm registry logout registry-1.docker.io
       - name: Create or complete GitHub release
         uses: softprops/action-gh-release@e598afbe1493e6b1bafb1f389cabb956eab91231 # v3.0.3
         with:
@@ -435,3 +502,7 @@ jobs:
             release-chart/kuberight-${{ needs.version.outputs.version }}.tgz
             release-chart/kuberight-${{ needs.version.outputs.version }}.tgz.sha256
             release-chart/kuberight-${{ needs.version.outputs.version }}.tgz.sigstore.json
+            kuberight-trivy-linux-amd64.json
+            kuberight-trivy-linux-arm64.json
+            grype-amd64.json
+            grype-arm64.json

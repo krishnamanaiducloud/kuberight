@@ -37,7 +37,6 @@ type Config struct {
 	KubernetesBurst       int
 	InventoryEnabled      bool
 	InventoryNamespace    string
-	InventoryResync       time.Duration
 	ClusterID             string
 	PrometheusURL         string
 	PrometheusTimeout     time.Duration
@@ -210,6 +209,7 @@ func Load() (Config, error) {
 	// ignored, so an older manifest still starts.
 	for _, name := range []string{
 		"KUBERIGHT_ML_URL", "KUBERIGHT_ML_API_KEY", "KUBERIGHT_ML_TIMEOUT", "KUBERIGHT_ML_ALLOW_HTTP",
+		"KUBERIGHT_INVENTORY_RESYNC",
 		"KUBERIGHT_AUTOMATION_INTERVAL", "KUBERIGHT_AUTOMATION_MAX_CHANGES", "KUBERIGHT_AUTOMATION_WINDOW", "KUBERIGHT_AUTOMATION_IN_PLACE_RESIZE",
 		"KUBERIGHT_AUTH_MODE", "KUBERIGHT_API_TOKEN", "KUBERIGHT_OIDC_USERNAME_PREFIX", "KUBERIGHT_OIDC_GROUPS_PREFIX",
 		"KUBERIGHT_TOKEN_AUDIENCE", "KUBERIGHT_REQUIRE_DISTINCT_APPROVER",
@@ -266,7 +266,6 @@ func Load() (Config, error) {
 		{"KUBERIGHT_WRITE_TIMEOUT", 30 * time.Second, time.Second, 3 * time.Minute, &cfg.WriteTimeout},
 		{"KUBERIGHT_IDLE_TIMEOUT", 60 * time.Second, 5 * time.Second, 10 * time.Minute, &cfg.IdleTimeout},
 		{"KUBERIGHT_SHUTDOWN_TIMEOUT", 20 * time.Second, time.Second, 2 * time.Minute, &cfg.ShutdownTimeout},
-		{"KUBERIGHT_INVENTORY_RESYNC", 10 * time.Minute, 30 * time.Second, 24 * time.Hour, &cfg.InventoryResync},
 		{"KUBERIGHT_PROMETHEUS_TIMEOUT", 10 * time.Second, time.Second, time.Minute, &cfg.PrometheusTimeout},
 		{"KUBERIGHT_RECOMMENDATION_WINDOW", DefaultRecommendationWindow, time.Hour, 30 * 24 * time.Hour, &cfg.RecommendationWindow},
 		{"KUBERIGHT_RECOMMENDATION_STEP", DefaultRecommendationStep, 15 * time.Second, time.Hour, &cfg.RecommendationStep},

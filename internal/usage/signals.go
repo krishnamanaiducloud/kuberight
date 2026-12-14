@@ -112,7 +112,7 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 		{name: "throttling", unit: "ratio", expression: ThrottlingRatioExpression(subject, window.Step)},
 		{name: "replicas", unit: "pods", expression: ReplicasExpression(subject, window.Step)},
 		{name: "restarts", unit: "count", expression: "sum(increase(kube_pod_container_status_restarts_total{" + subject.selector() + "}[" + promDuration(window.Step) + "]))"},
-		{name: "oom", unit: "flag", expression: "max(kube_pod_container_status_last_terminated_reason{" + subject.selector() + `,reason="OOMKilled"})`},
+		{name: "oom", unit: "count", expression: OOMEventsExpression(subject, window.Step)},
 	}
 	if latency != "" {
 		queries = append(queries, &query{name: "latency", unit: "seconds", expression: latency.Render(subject)})
@@ -148,10 +148,19 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 	}
 	signals.Throttling, signals.Replicas, signals.Latency = series["throttling"], series["replicas"], series["latency"]
 
-	oomAt := map[time.Time]bool{}
+	oomAt := map[time.Time]int64{}
+	oomSeriesAvailable := series["oom"] != nil
 	if oom := series["oom"]; oom != nil {
 		for _, point := range oom.Points {
-			oomAt[point.Timestamp] = point.Value >= 1
+			oomAt[point.Timestamp] = int64(math.Round(math.Max(point.Value, 0)))
+		}
+	}
+	if !oomSeriesAvailable {
+		for _, event := range signals.Events {
+			if event.Kind == EventRestart {
+				signals.Warnings = append(signals.Warnings, "timestamped termination-reason data is unavailable; restart events could not be classified as OOM or non-OOM")
+				break
+			}
 		}
 	}
 	if restarts := series["restarts"]; restarts != nil {
@@ -160,11 +169,13 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 			if count < 1 {
 				continue
 			}
-			kind := EventRestart
-			if oomAt[point.Timestamp] {
-				kind = EventOOMKill
+			oomCount := min(count, oomAt[point.Timestamp])
+			if oomCount > 0 {
+				signals.Events = append(signals.Events, Event{Timestamp: point.Timestamp, Kind: EventOOMKill, Count: oomCount})
 			}
-			signals.Events = append(signals.Events, Event{Timestamp: point.Timestamp, Kind: kind, Count: count})
+			if restartCount := count - oomCount; restartCount > 0 {
+				signals.Events = append(signals.Events, Event{Timestamp: point.Timestamp, Kind: EventRestart, Count: restartCount})
+			}
 		}
 	}
 	if subject.Kind == "Deployment" {

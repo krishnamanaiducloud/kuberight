@@ -523,14 +523,13 @@ func (server *apiServer) collectEvidence(ctx context.Context, subject usage.Subj
 	if err != nil {
 		server.logger.Warn("restart and OOM query failed", "request_id", requestIDFromContext(ctx), "error", err)
 		evidence.warnings = append(evidence.warnings, "restart and OOM history could not be read; review container events before applying")
-		if exactAttribution {
-			eventQualityIssues = append(eventQualityIssues, "per-replica restart and OOM history could not be verified")
-		}
+		eventQualityIssues = append(eventQualityIssues, "restart and OOM history could not be verified")
 	} else if !evidence.events.Available {
 		evidence.warnings = append(evidence.warnings, "restart and OOM history is unavailable because kube-state-metrics series were not found")
-		if exactAttribution {
-			eventQualityIssues = append(eventQualityIssues, "per-replica restart and OOM history is unavailable")
-		}
+		eventQualityIssues = append(eventQualityIssues, "restart and OOM history is unavailable")
+	} else if !evidence.events.OOMAvailable {
+		evidence.warnings = append(evidence.warnings, "some restart events could not be classified because timestamped termination-reason metrics are unavailable")
+		eventQualityIssues = append(eventQualityIssues, "OOM history could not be verified for containers that restarted")
 	}
 	events := evidence.events
 	if events.ThrottlingAvailable && events.ThrottlingRatio == 0 {
@@ -586,10 +585,14 @@ func (server *apiServer) collectEvidence(ctx context.Context, subject usage.Subj
 		SampleIntervalSeconds:           int64(queryWindow.Step / time.Second),
 		ObservedContainerRestarts:       events.Restarts,
 		ObservedOOMKills:                events.OOMKills,
+		ObservedOOMAvailable:            events.OOMAvailable,
+		ObservedCPUThrottlingAvailable:  events.ThrottlingAvailable,
 		ObservedCPUThrottlingRatio:      events.ThrottlingRatio,
 		ObservedCPUThrottlingPeakRatio:  events.ThrottlingPeakRatio,
 		ObservedCPUPressureRatio:        events.CPUPressureRatio,
 		ObservedCPUPressurePeakRatio:    events.CPUPressurePeakRatio,
+		ObservedCPUPressureAvailable:    events.CPUPressureAvailable,
+		ObservedMemoryPressureAvailable: events.MemoryPressureAvailable,
 		ObservedMemoryPressurePeakRatio: events.MemoryPressurePeakRatio,
 		SamplesStartTime:                firstSampleTime(history.CPU),
 		Replicas:                        spec.Replicas,
@@ -908,9 +911,20 @@ func timePointer(value time.Time) *time.Time {
 // observed for one step, not for no time at all.
 func observationStart(history usage.History, window usage.Window) *time.Time {
 	start := window.End.Add(-window.Duration)
+	lastIntervalStart := window.End.Add(-window.Step)
 	for _, series := range []usage.Series{history.CPU, history.Memory} {
-		if len(series.Points) > 0 && series.Points[0].Timestamp.After(start) {
-			start = series.Points[0].Timestamp
+		if len(series.Points) == 0 {
+			continue
+		}
+		// Prometheus can return a sample evaluated exactly at the query end.
+		// Treat it as the end of the final step interval so sparse history still
+		// reaches the optimizer's data-quality hold instead of invalid provenance.
+		sampleStart := series.Points[0].Timestamp
+		if sampleStart.After(lastIntervalStart) {
+			sampleStart = lastIntervalStart
+		}
+		if sampleStart.After(start) {
+			start = sampleStart
 		}
 	}
 	if earliest := window.End.Add(-window.Step); !start.Before(window.End) && window.Step > 0 {

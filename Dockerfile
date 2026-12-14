@@ -12,7 +12,7 @@ RUN npm ci --no-audit --no-fund
 COPY --chown=1000:1000 web/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS go-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
@@ -29,11 +29,11 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     -ldflags="-s -w -X github.com/kuberight/kuberight/internal/httpapi.Version=${VERSION} -X github.com/kuberight/kuberight/internal/httpapi.Commit=${VCS_REF} -X github.com/kuberight/kuberight/internal/httpapi.BuildDate=${BUILD_DATE}" \
     -o /out/kuberight ./cmd/kuberight
 
-# Debug variant: the same binary and dashboard on distroless's debug base,
-# which adds a BusyBox shell (/busybox/sh) for troubleshooting, still as a
-# non-root user. Build it only on purpose: docker build --target debug.
+# Debug variant: the same binary and dashboard on a minimal BusyBox base,
+# which provides /bin/sh for troubleshooting and runs as non-root.
+# Build it only on purpose: docker build --target debug.
 # The production image below has no shell; use it everywhere else.
-FROM gcr.io/distroless/static-debian13:debug-nonroot@sha256:7df9fac2f5d3927260696af33fc2391da26366825838a47337088ed78f854a0c AS debug
+FROM cgr.dev/chainguard/busybox:latest@sha256:cba9ea60c0a453ae15c4d649c837e14a7c26ea1ea58bf36abd7122eae5faa1fa AS debug
 ARG VERSION=dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown

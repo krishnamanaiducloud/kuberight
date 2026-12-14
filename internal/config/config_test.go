@@ -197,12 +197,13 @@ func TestLoadRunsReadOnlyWhenApplyModeIsRequested(t *testing.T) {
 	}
 }
 
-// KubeRight has no sign-in. A manifest from an older release still starts,
-// and the sign-in settings it carries are reported rather than rejected.
-func TestLoadIgnoresRemovedSignInSettings(t *testing.T) {
-	removed := []string{"KUBERIGHT_AUTH_MODE", "KUBERIGHT_API_TOKEN", "KUBERIGHT_OIDC_USERNAME_PREFIX", "KUBERIGHT_OIDC_GROUPS_PREFIX", "KUBERIGHT_TOKEN_AUDIENCE", "KUBERIGHT_REQUIRE_DISTINCT_APPROVER"}
+// Removed settings from older manifests are reported and ignored so they
+// cannot accidentally enable removed behavior or break upgrades.
+func TestLoadIgnoresRemovedSettings(t *testing.T) {
+	removed := []string{"KUBERIGHT_INVENTORY_RESYNC", "KUBERIGHT_AUTH_MODE", "KUBERIGHT_API_TOKEN", "KUBERIGHT_OIDC_USERNAME_PREFIX", "KUBERIGHT_OIDC_GROUPS_PREFIX", "KUBERIGHT_TOKEN_AUDIENCE", "KUBERIGHT_REQUIRE_DISTINCT_APPROVER"}
 	for _, mode := range []string{"kubernetes", "openshift", "oidc", "static", "nonsense"} {
 		t.Setenv("KUBERIGHT_AUTH_MODE", mode)
+		t.Setenv("KUBERIGHT_INVENTORY_RESYNC", "not-a-duration")
 		t.Setenv("KUBERIGHT_API_TOKEN", "short")
 		t.Setenv("KUBERIGHT_OIDC_USERNAME_PREFIX", "oidc:")
 		t.Setenv("KUBERIGHT_OIDC_GROUPS_PREFIX", "oidc:")

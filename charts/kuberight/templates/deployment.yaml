@@ -57,8 +57,13 @@ spec:
         - name: kuberight
           image: {{ include "kuberight.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- $containerSecurityContext := deepCopy .Values.securityContext }}
+          {{- if .Values.platform.openshift }}
+          {{- $_ := unset $containerSecurityContext "runAsUser" }}
+          {{- $_ = unset $containerSecurityContext "runAsGroup" }}
+          {{- end }}
           securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
+            {{- toYaml $containerSecurityContext | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080
@@ -82,8 +87,6 @@ spec:
               value: {{ .Values.inventory.enabled | quote }}
             - name: KUBERIGHT_CLUSTER_ID
               value: {{ default (include "kuberight.fullname" .) .Values.inventory.clusterID | quote }}
-            - name: KUBERIGHT_INVENTORY_RESYNC
-              value: {{ .Values.inventory.resync | quote }}
             - name: KUBERIGHT_KUBERNETES_QPS
               value: {{ .Values.inventory.qps | quote }}
             - name: KUBERIGHT_KUBERNETES_BURST

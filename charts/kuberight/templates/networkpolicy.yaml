@@ -60,7 +60,7 @@ spec:
         - protocol: TCP
           port: 53
     {{- with .Values.networkPolicy.kubernetesAPI.cidrs }}
-    # The Kubernetes API server, for inventory, reviews, and apply mode.
+    # The Kubernetes API server, for read-only inventory.
     - to:
         {{- range . }}
         - ipBlock:

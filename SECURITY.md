@@ -1,36 +1,32 @@
 # Security policy
 
-KubeRight is a release candidate and currently has no production-supported release line. The default branch receives security fixes; a version is supported only if a signed release explicitly says so.
+KubeRight is a release candidate and has no production-supported release line. A version is supported only when a signed release explicitly says so.
 
 ## Reporting a vulnerability
 
-Do not open a public issue for a suspected vulnerability. Use the repository's private **Security → Advisories → Report a vulnerability** flow:
+Do not open a public issue for a suspected vulnerability. Use the repository's private [GitHub security advisory form](https://github.com/krishnamanaiducloud/kuberight/security/advisories/new). Include the affected commit or tag, deployment mode, reproduction steps, impact, and a proposed mitigation if available. Do not include credentials, cluster data, or personal data. No response-time SLA is offered.
 
-<https://github.com/krishnamanaiducloud/kuberight/security/advisories/new>
+## Security model and trust boundary
 
-Include the affected commit or tag, deployment mode, reproduction steps, impact, and any proposed mitigation. Do not include live credentials, cluster data, or other people's personal data. Maintainers will acknowledge the report through GitHub; no response-time SLA is currently offered.
-
-## Security model
-
-- `/api/*` requires an authenticated identity. Kubernetes mode uses `TokenReview`, then sends every API operation through `SubjectAccessReview`. OIDC mode places an oauth2-proxy sidecar in front of a loopback-only API listener and still authorizes the verified identity with `SubjectAccessReview`. Static-token mode grants full application access and is intended only for isolated development; apply mode rejects it.
-- `/healthz`, `/readyz`, `/metrics`, and dashboard assets are unauthenticated. Restrict reachability with a NetworkPolicy, ingress policy, or service mesh as appropriate.
-- TLS is terminated outside the application. Configure an ingress, OpenShift Route, gateway, or service mesh and do not expose the plain HTTP service directly.
-- The chart defaults to a non-root process, dropped Linux capabilities, `RuntimeDefault` seccomp, a read-only root filesystem, resource limits, and an ingress NetworkPolicy.
-- API bodies, headers, request duration, and bearer-token length are bounded. Errors do not include dependency internals. Logs include the authenticated subject but must not contain bearer tokens.
-- In token mode, the dashboard keeps its bearer token in browser session storage. OIDC mode uses an `HttpOnly`, `Secure`, `SameSite=Lax` session cookie and rejects unauthenticated API requests instead of redirecting them.
-- Recommendation creation and approval can enforce separation of duties. Apply mode is disabled by default; when enabled, it requires a namespace opt-in label, fresh approved evidence, live workload identity checks, a resource-version precondition, restricted patch RBAC, audit records, post-change verification, and rollback on detected regression.
-- Persisted ML artifacts require an operator-supplied signing key. Their HMAC is verified before deserialization; an invalid artifact is refused and retrained.
+- KubeRight has **no in-app sign-in or API authorization**. Its API and dashboard are unauthenticated. The application does not validate bearer tokens, OIDC sessions, forwarded identity headers, Kubernetes `TokenReview`, or `SubjectAccessReview`; credentials supplied by a caller do not establish identity.
+- Treat every reachable instance as publicly accessible to callers on its network path. Do not expose the Service directly to an untrusted network. Restrict ingress at a trusted gateway, firewall, or equivalent network boundary, and use TLS there. A gateway that authenticates users must strip untrusted identity headers; KubeRight does not consume those headers or enforce per-user authorization.
+- The chart's default ingress NetworkPolicy denies pod ingress peers. This is a network control, not application authentication. Review the rendered policy and any Service, Route, Ingress, gateway, or cluster-specific policy before deployment. The OpenShift profile's Route has not been validated on a live OpenShift cluster as of 2026-12-13.
+- `/healthz`, `/readyz`, `/metrics`, dashboard assets, and API routes are unauthenticated. Keep metrics on a trusted network; optional recommendation metrics can expose workload labels and resource values.
+- The Kubernetes ServiceAccount is intended for read-only inventory and discovery. `operationMode` supports `observe` and `recommend`, both read-only. Workload mutation/apply mode was removed. Review the chart RBAC for the selected scope; namespace scope is preferable when sufficient. Do not add write permissions to make recommendations work.
+- The chart applies container hardening defaults including non-root execution, dropped capabilities, `RuntimeDefault` seccomp, a read-only root filesystem, and resource limits. Validate these against the selected cluster and profile.
+- The release workflow contains tests, vulnerability checks, secret scanning, image scans, SBOM generation, architecture checks, signing, and attestations. These are evidence only when a successful workflow run exists for the exact reviewed revision and published artifacts.
 
 ## Operator responsibilities
 
-- Use immutable image digests from a successful signed release; do not infer trust from a mutable or locally built tag.
-- Grant the KubeRight service account and API users only the RBAC they need. Keep `rbac.scope=namespace` unless cluster-wide inventory is required. Enable cluster-scoped mutation only with `operationMode=apply`, reviewed policies, and namespace opt-in labels.
-- Keep the API at one replica while using the in-process repository. Multiple replicas and the API HPA require external PostgreSQL. The ML service remains a singleton because its model store is single-writer, even when backed by a persistent volume.
-- Store static tokens, ML API keys, database passwords, and registry credentials in Kubernetes Secrets or an external secret manager. Never commit them to values files.
-- Use separate PostgreSQL migration and serving credentials where possible, rehearse backup/restore, and do not assume Helm rollback reverses schema migrations.
-- Restrict `/healthz`, `/readyz`, and `/metrics`; optional recommendation metrics expose workload labels. Configure explicit egress rules for the Kubernetes API, PostgreSQL, Prometheus, OpenCost, OIDC, Git providers, webhooks, and DNS before enabling `networkPolicy.egressIsolation`.
-- Set `KUBERIGHT_TOKEN_AUDIENCE` where issued tokens have a dedicated audience.
-- Treat Git-provider and webhook tokens as write credentials, restrict their repositories/endpoints, and rotate them through Secrets.
-- Review [known limitations](docs/known-limitations.md), especially single-cluster scope, external TLS/rate limiting, non-WORM audit storage, and unverified platform environments.
+- Use image digests from a verified release; a mutable or locally built tag is not release evidence.
+- Place the application behind a trusted access boundary before exposing it beyond an isolated development network. Confirm unauthenticated routes cannot be reached around the gateway, including from other namespaces and through alternate Services or Routes.
+- Grant only the Kubernetes read permissions required by the chosen chart scope. Verify with `kubectl auth can-i` that the ServiceAccount cannot patch, update, or delete workloads, evict pods, or read Secrets.
+- Restrict `/metrics`, since optional recommendation metrics may carry workload labels and sizing data. Review Prometheus scrape reachability and NetworkPolicy changes.
+- Configure and test egress for the Kubernetes API, Prometheus, PostgreSQL, DNS, and any enabled integrations. Do not assume the default ingress policy restricts egress.
+- Store database, Git-provider, webhook, and registry credentials in Kubernetes Secrets or an external secret manager. Never commit credentials to values files or incident reports.
+- Use separate PostgreSQL migration and serving credentials where possible. Rehearse backup and restore; Helm rollback does not reverse database schema migrations.
+- Review [known limitations](docs/known-limitations.md), particularly lack of in-app access control, external TLS/access-control responsibility, single-cluster scope, audit-storage boundaries, and unverified platform environments.
 
-The release workflow is designed to run tests, vulnerability checks, secret scanning, image scans, SBOM generation, multi-architecture execution, chart packaging, keyless signing, attestation, and digest verification before publishing. Those controls are properties of a successful workflow run, not of an arbitrary checkout.
+## Release security status
+
+The Dec 13, 2026 local candidate validation recorded zero HIGH/CRITICAL Trivy findings for locally built images and no Grype findings; `govulncheck`, `pip-audit`, `npm audit`, and repository-history Gitleaks checks also passed. Those are local checks, not a reviewed hosted CI run or an independent security assessment. External penetration testing, live verification of gateway/network restrictions, and a live OpenShift deployment remain outstanding. See [production readiness](docs/PRODUCTION-READINESS.md), [validation evidence](docs/VALIDATION-EVIDENCE.md), and [release status](docs/RELEASE-STATUS.md) for dated scope and limitations.
