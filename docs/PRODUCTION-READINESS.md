@@ -1,5 +1,29 @@
 # Production readiness
 
+## Current status update - 2026-12-18
+
+PR #42 passed all mandatory hosted quality gates on source commit
+`60d1e67d3cbc56c3fda544e7a725c488c7591385` (run `49221283793`). A production
+multi-architecture rebuild from that source was pushed as
+`docker.io/mohankrishna999/kuberight:0.1.0-rc.13-build.60d1e67`, digest
+`sha256:f2ee7ba692df90f622dd38039ec9e9d99760c885a7050f4b270b26a8b7641af0`.
+Trivy 0.77.0 (all severities, OS and libraries) and Grype report zero findings
+for amd64 and arm64. SPDX SBOMs and BuildKit provenance/SBOM attestations were
+generated. WSL Docker image loading timed out, so this exact rebuild was not
+runtime-smoke-tested locally or pulled back for post-push verification; it has
+no keyless signature. The chart remains `0.1.0-rc.13.1` and still uses the
+previously published `0.1.0-rc.13` image by default. Artifact Hub now confirms
+the package listing and `verified_publisher: true`.
+
+The new debug image was not published because Grype found three High and one
+Low glibc findings in its pinned BusyBox base on both architectures. The
+production scan results do not cover that debug tag. Production approval
+remains **NO-GO**: no live OpenShift deployment, external penetration/security
+assessment, verified production gateway/access boundary, representative
+recommendation accuracy/performance evidence, or keyless signature is available.
+The December 13 section below is historical evidence and is superseded where
+its release, publication, or Artifact Hub status differs from this update.
+
 ## Release candidate update — 2026-12-13
 
 The immutable `v0.1.0-rc.12` release run reached the quality gates but failed

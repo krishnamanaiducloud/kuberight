@@ -2,6 +2,23 @@
 
 Only commands actually executed are listed. Later rounds supersede earlier rows for the same gate.
 
+## Production image rebuild - 2026-12-18 (`60d1e67d3cbc56c3fda544e7a725c488c7591385`)
+
+From the exact source commit above, WSL built and pushed production OCI image
+`docker.io/mohankrishna999/kuberight:0.1.0-rc.13-build.60d1e67`, amd64 + arm64,
+index digest `sha256:f2ee7ba692df90f622dd38039ec9e9d99760c885a7050f4b270b26a8b7641af0`.
+Trivy 0.77.0 scanned OS and library packages at severities UNKNOWN through LOW
+on both platform archives: zero vulnerability entries. Grype reported zero
+matches on both platform images. Syft SPDX SBOMs were generated for both
+architectures; BuildKit provenance and SBOM attestations were preserved during
+the ORAS copy. Docker `load` timed out via WSL, so no runtime smoke was completed
+for this exact rebuild. Registry descriptor re-fetch also timed out via WSL;
+publication evidence is the successful ORAS copy response and its reported
+index digest. No keyless signature was created. The debug variant was excluded:
+Grype found three High and one Low glibc findings in its pinned BusyBox base on
+each architecture. Existing RC.13 runtime smoke results are recorded below and
+refer to the earlier published image digest, not this rebuild.
+
 ## Current candidate — 2026-12-13 (`9c9823629b708667517c5edb9d7435cca811b8f7`)
 
 **Scope and environment:** Local working tree based on the commit above; Windows host with WSL2/Linux container tooling; Node 26, Go 1.27.5, PostgreSQL 18, Helm, disposable Kind 1.37.0, Docker/buildx, Trivy, Grype, Syft, and QEMU/binfmt for arm64 execution. These results are not a hosted CI run on a reviewed commit. Temporary Kind clusters and database resources were removed; no image, chart, or release artifact was published.
