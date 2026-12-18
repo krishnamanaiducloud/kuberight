@@ -5,7 +5,9 @@ recommendations. Its ServiceAccount is read-only: it does not patch or restart
 workloads. Applying an approved recommendation remains an operator or GitOps
 action.
 
-> **Release status:** Chart `0.1.0-rc.13.1` packages app `0.1.0-rc.13`.
+> **Release status:** the current source candidate is chart `0.1.0-rc.14.1` for app `0.1.0-rc.14`. It is not published. RC13 remains the latest published chart/image; the verified publisher identity belongs to the existing Artifact Hub repository. RC14 must pass the trusted release workflow before being described as published or signed.
+>
+> Historical RC13 status: Chart `0.1.0-rc.13.1` packages app `0.1.0-rc.13`.
 > A production multi-architecture rebuild from source commit `60d1e67` is also
 > published as `0.1.0-rc.13-build.60d1e67` with digest
 > `sha256:f2ee7ba692df90f622dd38039ec9e9d99760c885a7050f4b270b26a8b7641af0`.

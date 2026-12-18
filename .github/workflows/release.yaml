@@ -10,7 +10,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Docker Hub stores both image tags and the Helm OCI artifact in one repo.
+  # Serialize releases across tags so preflight and promotion cannot race.
+  group: kuberight-release-publisher
   cancel-in-progress: false
 
 jobs:
@@ -101,7 +103,7 @@ jobs:
           test -s "$chart"
           helm show chart "$chart" | grep -Fx "version: $CHART_VERSION"
           helm show chart "$chart" | grep -Fx "appVersion: $VERSION"
-          sha256sum "$chart" > "${chart}.sha256"
+          (cd release-chart && sha256sum "kuberight-${CHART_VERSION}.tgz" > "kuberight-${CHART_VERSION}.tgz.sha256")
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
         with:
           platforms: arm64
@@ -137,23 +139,15 @@ jobs:
           probe_staging_ref() {
             local ref=$1
             local output=$2
-            local error_file
-            error_file=$(mktemp)
-
-            if skopeo inspect --raw "docker://$ref" >/dev/null 2>"$error_file"; then
+            local result
+            result=$(python3 scripts/registry_probe.py "$ref")
+            if test "$(jq -r .state <<<"$result")" = present; then
               echo "$output=false" >> "$GITHUB_OUTPUT"
               echo "Reusing existing release-scoped staging ref $ref"
-            elif grep -Eqi 'manifest unknown|name unknown|manifest[^[:alnum:]]+not found|not found[^[:alnum:]]+manifest' "$error_file"; then
+            else
               echo "$output=true" >> "$GITHUB_OUTPUT"
               echo "Staging ref does not exist yet: $ref"
-            else
-              echo "Could not safely determine whether staging ref exists: $ref" >&2
-              cat "$error_file" >&2
-              rm -f "$error_file"
-              exit 1
             fi
-
-            rm -f "$error_file"
           }
 
           probe_staging_ref "$BACKEND_STAGING_REF" build_backend
@@ -273,13 +267,18 @@ jobs:
           done
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
-          version: v0.76.2
+          version: v0.77.0
       - name: Block vulnerable release archives
         run: |
           set -euo pipefail
           trivy image --input kuberight-linux-amd64.oci.tar --exit-code 1 --severity UNKNOWN,CRITICAL,HIGH,MEDIUM,LOW --vuln-type os,library --format json --output kuberight-trivy-linux-amd64.json
           trivy image --input kuberight-linux-arm64.oci.tar --exit-code 1 --severity UNKNOWN,CRITICAL,HIGH,MEDIUM,LOW --vuln-type os,library --format json --output kuberight-trivy-linux-arm64.json
           for report in kuberight-trivy-linux-amd64.json kuberight-trivy-linux-arm64.json; do
+            test -s "$report"
+            jq -e '(.Results | length) > 0 and ([.Results[].Packages[]?] | length) > 0' "$report" >/dev/null || {
+              echo "Trivy report has no package inventory: $report" >&2
+              exit 1
+            }
             count=$(jq '[.Results[]?.Vulnerabilities[]?] | length' "$report")
             echo "$report: $count vulnerabilities"
             test "$count" -eq 0
@@ -287,8 +286,13 @@ jobs:
       - uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
       - name: Generate release SBOMs
         run: |
+          set -euo pipefail
           syft oci-archive:kuberight-linux-amd64.oci.tar -o spdx-json=kuberight-linux-amd64.spdx.json
           syft oci-archive:kuberight-linux-arm64.oci.tar -o spdx-json=kuberight-linux-arm64.spdx.json
+          for sbom in kuberight-linux-amd64.spdx.json kuberight-linux-arm64.spdx.json; do
+            test -s "$sbom"
+            jq -e '.spdxVersion and (.packages | length > 0)' "$sbom" >/dev/null
+          done
       - name: Scan both SBOMs with Grype
         uses: anchore/scan-action@82049099348cd4edcc94d22cafd8f1e9f8493321 # v7.4.3
         with:
@@ -308,6 +312,8 @@ jobs:
         run: |
           set -euo pipefail
           for report in grype-amd64.json grype-arm64.json; do
+            test -s "$report"
+            jq -e 'has("matches") and has("source") and ((.source.type // "") != "")' "$report" >/dev/null
             if ! jq -e '((.matches // []) | length) == 0' "$report" >/dev/null; then
               echo "Grype reported vulnerabilities in $report" >&2
               jq -r '.matches[]? | [.vulnerability.id, .vulnerability.severity, .artifact.name, .artifact.version] | @tsv' "$report" >&2
@@ -325,11 +331,9 @@ jobs:
             local expected=$2
             local archive=$3
             local archive_digest
-            local error_file
             local manifest_file
             local actual
             local state
-            error_file=$(mktemp)
             manifest_file=$(mktemp)
 
             archive_digest="sha256:$(skopeo inspect --raw "oci-archive:$archive" | sha256sum | awk '{print $1}')"
@@ -337,29 +341,26 @@ jobs:
               echo "Local archive changed after validation: $archive" >&2
               echo "validated: $expected" >&2
               echo "current:   $archive_digest" >&2
-              rm -f "$error_file" "$manifest_file"
+              rm -f "$manifest_file"
               exit 1
             fi
 
-            if skopeo inspect --raw "docker://$ref" >"$manifest_file" 2>"$error_file"; then
+            local result state
+            result=$(python3 scripts/registry_probe.py "$ref")
+            state=$(jq -r .state <<<"$result")
+            if test "$state" = present; then
+              skopeo inspect --raw "docker://$ref" >"$manifest_file"
               actual="sha256:$(sha256sum "$manifest_file" | awk '{print $1}')"
               if test "$actual" != "$expected"; then
                 echo "Refusing to replace release-scoped staging ref $ref" >&2
                 echo "existing: $actual" >&2
                 echo "verified: $expected" >&2
-                rm -f "$error_file" "$manifest_file"
+                rm -f "$manifest_file"
                 exit 1
               fi
               state=present
-            elif grep -Eqi 'manifest unknown|name unknown|manifest[^[:alnum:]]+not found|not found[^[:alnum:]]+manifest' "$error_file"; then
-              state=missing
-            else
-              echo "Could not safely determine state of $ref" >&2
-              cat "$error_file" >&2
-              rm -f "$error_file" "$manifest_file"
-              exit 1
             fi
-            rm -f "$error_file" "$manifest_file"
+            rm -f "$manifest_file"
 
             if test "$state" = missing; then
               skopeo copy --all --preserve-digests \
@@ -389,7 +390,7 @@ jobs:
           cosign verify-blob "$chart" --bundle "$bundle" \
             --certificate-identity "https://github.com/krishnamanaiducloud/kuberight/.github/workflows/release.yaml@refs/tags/v$VERSION" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
-          sha256sum --check "${chart}.sha256"
+          (cd release-chart && sha256sum --check "kuberight-${CHART_VERSION}.tgz.sha256")
       - name: Keyless-sign staged digests and attach SBOM attestations
         shell: bash
         run: |
@@ -414,58 +415,48 @@ jobs:
           # pullability. Promotion does not begin until the copy succeeds.
           skopeo copy --all --preserve-digests "docker://$BACKEND_IMAGE@$KUBERIGHT_DIGEST" oci-archive:/tmp/kuberight-pull-check.oci.tar
           test "sha256:$(skopeo inspect --raw oci-archive:/tmp/kuberight-pull-check.oci.tar | sha256sum | awk '{print $1}')" = "$KUBERIGHT_DIGEST"
+      - name: Preflight both immutable release tags before promotion
+        id: tag-preflight
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image_result=$(python3 scripts/registry_probe.py "$BACKEND_IMAGE:$VERSION")
+          chart_result=$(python3 scripts/registry_probe.py "$BACKEND_IMAGE:$CHART_VERSION")
+          image_state=$(jq -r .state <<<"$image_result")
+          chart_state=$(jq -r .state <<<"$chart_result")
+          if test "$image_state" = present; then
+            test "$(jq -r .digest <<<"$image_result")" = "$KUBERIGHT_DIGEST" || {
+              echo "immutable image tag exists at a different digest" >&2; exit 1;
+            }
+          fi
+          chart="release-chart/kuberight-${CHART_VERSION}.tgz"
+          if test "$chart_state" = present; then
+            mkdir -p /tmp/kuberight-chart-check
+            helm pull "oci://registry-1.docker.io/mohankrishna999/kuberight" \
+              --version "$CHART_VERSION" --destination /tmp/kuberight-chart-check
+            cmp -- "$chart" "/tmp/kuberight-chart-check/kuberight-${CHART_VERSION}.tgz"
+          fi
+          echo "image_state=$image_state" >> "$GITHUB_OUTPUT"
+          echo "chart_state=$chart_state" >> "$GITHUB_OUTPUT"
       - name: Promote verified digests to immutable version tags
+        if: steps.tag-preflight.outputs.image_state == 'missing'
         shell: bash
         run: |
           set -euo pipefail
 
-          classify_version_tag() {
-            local image=$1
-            local expected=$2
-            local output_name=$3
-            local error_file
-            local manifest_file
-            local actual
-            error_file=$(mktemp)
-            manifest_file=$(mktemp)
-
-            if skopeo inspect --raw "docker://$image:$VERSION" >"$manifest_file" 2>"$error_file"; then
-              actual="sha256:$(sha256sum "$manifest_file" | awk '{print $1}')"
-              if test "$actual" != "$expected"; then
-                echo "Refusing to replace immutable tag $image:$VERSION" >&2
-                echo "existing: $actual" >&2
-                echo "staged:   $expected" >&2
-                rm -f "$error_file" "$manifest_file"
-                exit 1
-              fi
-              printf -v "$output_name" '%s' present
-            elif grep -Eqi 'manifest unknown|name unknown|manifest[^[:alnum:]]+not found|not found[^[:alnum:]]+manifest' "$error_file"; then
-              printf -v "$output_name" '%s' missing
-            else
-              echo "Could not safely determine state of $image:$VERSION" >&2
-              cat "$error_file" >&2
-              rm -f "$error_file" "$manifest_file"
-              exit 1
-            fi
-
-            rm -f "$error_file" "$manifest_file"
-          }
-
-          # Preflight the tag before changing it. A retry may find it already
-          # promoted, but only the verified digest from this release-scoped
-          # staging ref is acceptable.
-          classify_version_tag "$BACKEND_IMAGE" "$KUBERIGHT_DIGEST" backend_state
-
-          if test "$backend_state" = missing; then
-            skopeo copy --all --preserve-digests \
-              "docker://$BACKEND_IMAGE@$KUBERIGHT_DIGEST" \
-              "docker://$BACKEND_IMAGE:$VERSION"
-          fi
+          # Both image and chart tags were checked before this first promotion.
+          skopeo copy --all --preserve-digests \
+            "docker://$BACKEND_IMAGE@$KUBERIGHT_DIGEST" \
+            "docker://$BACKEND_IMAGE:$VERSION"
 
           test "sha256:$(skopeo inspect --raw "docker://$BACKEND_IMAGE:$VERSION" | sha256sum | awk '{print $1}')" = "$KUBERIGHT_DIGEST"
           docker buildx imagetools inspect "$BACKEND_IMAGE:$VERSION"
           printf '%s@%s\n' "$BACKEND_IMAGE" "$KUBERIGHT_DIGEST" > release-digests.txt
       - name: Publish verified Helm chart to Docker Hub OCI
+        if: steps.tag-preflight.outputs.chart_state == 'missing'
         shell: bash
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -476,15 +467,7 @@ jobs:
           test -s "$chart"
           printf '%s' "$DOCKERHUB_TOKEN" | helm registry login registry-1.docker.io \
             --username "$DOCKERHUB_USERNAME" --password-stdin
-          chart_ref=oci://registry-1.docker.io/mohankrishna999/kuberight
-          if helm pull "$chart_ref" --version "$CHART_VERSION" --destination /tmp/kuberight-chart-check 2>/tmp/kuberight-chart-pull.err; then
-            cmp -- "$chart" "/tmp/kuberight-chart-check/kuberight-${CHART_VERSION}.tgz"
-          elif grep -Eqi 'manifest unknown|name unknown|not found' /tmp/kuberight-chart-pull.err; then
-            helm push "$chart" oci://registry-1.docker.io/mohankrishna999
-          else
-            cat /tmp/kuberight-chart-pull.err >&2
-            exit 1
-          fi
+          helm push "$chart" oci://registry-1.docker.io/mohankrishna999
           helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
             --version "$CHART_VERSION" | grep -Fx "version: $CHART_VERSION"
           helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
@@ -502,9 +485,9 @@ jobs:
             kuberight-linux-amd64.spdx.json
             kuberight-linux-arm64.spdx.json
             release-digests.txt
-            release-chart/kuberight-${{ needs.version.outputs.version }}.tgz
-            release-chart/kuberight-${{ needs.version.outputs.version }}.tgz.sha256
-            release-chart/kuberight-${{ needs.version.outputs.version }}.tgz.sigstore.json
+            release-chart/kuberight-${{ needs.version.outputs.chart_version }}.tgz
+            release-chart/kuberight-${{ needs.version.outputs.chart_version }}.tgz.sha256
+            release-chart/kuberight-${{ needs.version.outputs.chart_version }}.tgz.sigstore.json
             kuberight-trivy-linux-amd64.json
             kuberight-trivy-linux-arm64.json
             grype-amd64.json

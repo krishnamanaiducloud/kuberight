@@ -1,5 +1,13 @@
 # Release status
 
+## Current local candidate (2026-12-18)
+
+- App `0.1.0-rc.14`, dashboard package `0.1.0-rc.14`, chart `0.1.0-rc.14.1`.
+- Prepared on `codex/kuberight-rc14-local-release-prep`; it is not merged into `main`, tagged, or published. The GitHub Actions workflows were not run, as requested.
+- RC13 remains the latest published image/chart and Artifact Hub listing. No RC14 digest, chart publication, GitHub release, keyless signature, or production approval is claimed.
+- The release candidate must pass the local WSL build, all-severity scans, packaged-chart deployment and browser checks in the attached validation bundle. Publication requires reviewed source on `main` and the trusted release workflow.
+- Existing Verified Publisher registration is retained; repository metadata ID: `5f8a019b-c5aa-480b-b2e9-53756846a757`.
+
 ## Current source candidate (2026-12-18)
 
 - App version remains `0.1.0-rc.13`; latest source/release metadata is commit `60d1e67d3cbc56c3fda544e7a725c488c7591385`. PR #42 mandatory CI run `49221283793` passed on that commit. Documentation follow-up was pushed as `10ad9eb`.

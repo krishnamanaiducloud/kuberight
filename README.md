@@ -4,7 +4,7 @@
 
 KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a single Go service that serves the API, the React dashboard, recommendations, diagnostics, and a built-in forecasting engine, installed with a Helm chart or standalone manifests. It needs only an existing Prometheus.
 
-> **Release candidate:** the published chart is `0.1.0-rc.13.1` (app `0.1.0-rc.13`). A production multi-architecture rebuild from source commit `60d1e67` is published as `0.1.0-rc.13-build.60d1e67` with digest `sha256:f2ee7ba692df90f622dd38039ec9e9d99760c885a7050f4b270b26a8b7641af0`. Trivy and Grype report zero vulnerabilities for amd64 and arm64; the pushed digest was pulled and both platforms returned HTTP 200 from `/healthz` and `/readyz`. The image has BuildKit provenance and SBOM attestations but no keyless release signature. The chart still defaults to the previously published `0.1.0-rc.13` application image. Artifact Hub lists KubeRight as a Verified Publisher. Production readiness is not established; see the [production readiness report](docs/PRODUCTION-READINESS.md) and [known limitations](docs/known-limitations.md).
+> **Current candidate (not published):** source branch `codex/kuberight-rc14-local-release-prep` prepares app `0.1.0-rc.14` and chart `0.1.0-rc.14.1`. This candidate must pass the local validation bundle and then the trusted GitHub release workflow before publication. No RC14 image, chart, signature, or GitHub release is claimed here. The existing Artifact Hub repository is a Verified Publisher. RC13 remains the latest published release; see [release status](docs/RELEASE-STATUS.md), the [production readiness report](docs/PRODUCTION-READINESS.md), and [known limitations](docs/known-limitations.md).
 
 ## Helm chart
 

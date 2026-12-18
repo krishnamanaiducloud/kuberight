@@ -2,8 +2,8 @@ apiVersion: v2
 name: kuberight
 description: Kubernetes-native resource recommendation platform
 type: application
-version: 0.1.0-rc.13.1
-appVersion: "0.1.0-rc.13"
+version: 0.1.0-rc.14.1
+appVersion: "0.1.0-rc.14"
 kubeVersion: ">=1.35.0-0"
 home: https://github.com/krishnamanaiducloud/kuberight
 sources:
@@ -13,6 +13,7 @@ maintainers:
 icon: https://raw.githubusercontent.com/krishnamanaiducloud/kuberight/main/web/public/favicon.svg
 annotations:
   artifacthub.io/license: Apache-2.0
+  artifacthub.io/prerelease: "true"
   artifacthub.io/links: |
     - name: Documentation
       url: https://github.com/krishnamanaiducloud/kuberight/blob/main/charts/kuberight/README.md
@@ -22,7 +23,7 @@ annotations:
       url: https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md
   artifacthub.io/images: |
     - name: kuberight
-      image: docker.io/mohankrishna999/kuberight:0.1.0-rc.13
+      image: docker.io/mohankrishna999/kuberight:0.1.0-rc.14
   artifacthub.io/changes: |
     - kind: fixed
-      description: RC.13 fixes the mobile time-range browser selector and carries the verified-publisher release workflow.
+      description: RC.14 release candidate aligns chart and dashboard versions and hardens release validation and packaging.

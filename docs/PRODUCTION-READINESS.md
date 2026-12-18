@@ -2,6 +2,14 @@
 
 ## Current status update - 2026-12-18
 
+RC14 is being prepared locally on `codex/kuberight-rc14-local-release-prep`.
+The source metadata targets app `0.1.0-rc.14` and chart `0.1.0-rc.14.1`; it is
+not tagged, merged, or published. Per the execution request, no GitHub Actions
+workflow is run from this preparation. RC13 remains the latest published
+release, and its evidence below must not be attributed to RC14. Production
+readiness remains NO-GO until the RC14 trusted release gates and the external
+deployment/security/accuracy work below are complete.
+
 PR #42 passed all mandatory hosted quality gates on source commit
 `60d1e67d3cbc56c3fda544e7a725c488c7591385` (run `49221283793`). A production
 multi-architecture rebuild from that source was pushed as

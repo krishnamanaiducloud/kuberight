@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           test -n "$DOCKERHUB_USERNAME"
           test -n "$DOCKERHUB_TOKEN"
-          registry=registry-1.docker.io
+          registry='registry-1.docker.io'
           reference="$registry/mohankrishna999/kuberight:artifacthub.io"
           printf '%s' "$DOCKERHUB_TOKEN" | oras login "$registry" \
             --username "$DOCKERHUB_USERNAME" --password-stdin

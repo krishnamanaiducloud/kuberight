@@ -53,11 +53,15 @@ gates and must not be used for a release.
    it, and confirm the package is indexed with the expected README, license,
    image, and links.
 
+Current candidate package coordinates are chart `0.1.0-rc.14.1` and app
+`0.1.0-rc.14`; the package is local-only until reviewed and published by the
+trusted release workflow. Keep RC13 notes below as historical evidence.
+
 Example chart package/push commands (run only after the release gate passes):
 
 ```sh
-CHART_VERSION=0.1.0-rc.13.1
-APP_VERSION=0.1.0-rc.13
+CHART_VERSION=0.1.0-rc.14.1
+APP_VERSION=0.1.0-rc.14
 helm lint --strict charts/kuberight
 helm package charts/kuberight --version "$CHART_VERSION" --app-version "$APP_VERSION" \
   --destination release-chart
