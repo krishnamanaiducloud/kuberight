@@ -5,9 +5,19 @@ recommendations. Its ServiceAccount is read-only: it does not patch or restart
 workloads. Applying an approved recommendation remains an operator or GitOps
 action.
 
-> **Release status:** `0.1.0-rc.13` is the next release candidate after RC.12
-> failed a hosted browser test. RC.13 has not passed hosted gates or been
-> published. Production readiness remains **not established**. Review the
+> **Release status:** Chart `0.1.0-rc.13.1` packages app `0.1.0-rc.13`.
+> A production multi-architecture rebuild from source commit `60d1e67` is also
+> published as `0.1.0-rc.13-build.60d1e67` with digest
+> `sha256:f2ee7ba692df90f622dd38039ec9e9d99760c885a7050f4b270b26a8b7641af0`.
+> Trivy and Grype report zero vulnerabilities for amd64 and arm64; BuildKit
+> provenance and SBOM attestations are attached. The pushed digest was pulled
+> and both platforms returned HTTP 200 from `/healthz` and `/readyz`; a fresh
+> all-severity Trivy scan of the remote image found zero vulnerabilities. The
+> chart continues to use the published `0.1.0-rc.13` image by default. The debug image
+> was not rebuilt: current Grype data reports four findings in its BusyBox base.
+> Artifact Hub lists this repository as a Verified Publisher. Keyless release
+> signing has not completed.
+> Production readiness remains **not established**. Review the
 > [production readiness report](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md)
 > and [known limitations](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/known-limitations.md)
 > before evaluation. This chart release does not mean production certification.
@@ -44,7 +54,7 @@ helm registry login registry-1.docker.io -u <dockerhub-username>
 
 helm upgrade --install kuberight \
   oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 \
+  --version 0.1.0-rc.13.1 \
   --namespace kuberight --create-namespace
 ```
 
@@ -91,16 +101,16 @@ Examples:
 
 ```sh
 helm pull oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 --untar
+  --version 0.1.0-rc.13.1 --untar
 
 # OpenShift: review the Route and configure namespace/network access.
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 -n kuberight --create-namespace \
+  --version 0.1.0-rc.13.1 -n kuberight --create-namespace \
   -f kuberight/profiles/openshift.yaml
 
 # Fleet-wide inventory: intentionally requests cluster-scoped read access.
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 -n kuberight --create-namespace \
+  --version 0.1.0-rc.13.1 -n kuberight --create-namespace \
   -f kuberight/profiles/cluster-wide.yaml
 ```
 
@@ -131,9 +141,9 @@ View defaults and the complete schema:
 
 ```sh
 helm show values oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13
+  --version 0.1.0-rc.13.1
 helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13
+  --version 0.1.0-rc.13.1
 ```
 
 Important values:
@@ -161,9 +171,9 @@ release. Review the rendered changes before applying them:
 
 ```sh
 helm template kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 -n kuberight -f values.yaml
+  --version 0.1.0-rc.13.1 -n kuberight -f values.yaml
 helm upgrade kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 -n kuberight -f values.yaml --wait --timeout 5m
+  --version 0.1.0-rc.13.1 -n kuberight -f values.yaml --wait --timeout 5m
 ```
 
 Helm rollback does not reverse database migrations. Confirm the target binary

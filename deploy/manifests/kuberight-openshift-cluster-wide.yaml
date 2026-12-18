@@ -12,7 +12,7 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.13
+    helm.sh/chart: kuberight-0.1.0-rc.13.1
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
@@ -42,7 +42,7 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.13
+    helm.sh/chart: kuberight-0.1.0-rc.13.1
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
@@ -63,7 +63,7 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.13
+    helm.sh/chart: kuberight-0.1.0-rc.13.1
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
@@ -77,7 +77,7 @@ kind: ClusterRole
 metadata:
   name: kuberight-8cde1ab2-workloads
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.13
+    helm.sh/chart: kuberight-0.1.0-rc.13.1
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
@@ -142,7 +142,7 @@ kind: ClusterRoleBinding
 metadata:
   name: kuberight-8cde1ab2-workloads
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.13
+    helm.sh/chart: kuberight-0.1.0-rc.13.1
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
@@ -165,7 +165,7 @@ kind: ClusterRoleBinding
 metadata:
   name: kuberight-8cde1ab2-monitoring-view
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.13
+    helm.sh/chart: kuberight-0.1.0-rc.13.1
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
@@ -187,7 +187,7 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.13
+    helm.sh/chart: kuberight-0.1.0-rc.13.1
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
@@ -212,7 +212,7 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.13
+    helm.sh/chart: kuberight-0.1.0-rc.13.1
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
@@ -353,7 +353,7 @@ metadata:
   name: kuberight
   namespace: kuberight
   labels:
-    helm.sh/chart: kuberight-0.1.0-rc.13
+    helm.sh/chart: kuberight-0.1.0-rc.13.1
     app.kubernetes.io/name: kuberight
     app.kubernetes.io/instance: kuberight
     app.kubernetes.io/managed-by: Helm
