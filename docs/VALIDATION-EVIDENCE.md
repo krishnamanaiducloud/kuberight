@@ -11,10 +11,13 @@ Trivy 0.77.0 scanned OS and library packages at severities UNKNOWN through LOW
 on both platform archives: zero vulnerability entries. Grype reported zero
 matches on both platform images. Syft SPDX SBOMs were generated for both
 architectures; BuildKit provenance and SBOM attestations were preserved during
-the ORAS copy. Docker `load` timed out via WSL, so no runtime smoke was completed
-for this exact rebuild. Registry descriptor re-fetch also timed out via WSL;
-publication evidence is the successful ORAS copy response and its reported
-index digest. No keyless signature was created. The debug variant was excluded:
+the ORAS copy. A fresh all-severity Trivy scan of the remote digest returned zero
+findings for amd64 and arm64. The pushed image was pulled and run on both
+architectures; `/healthz` returned `{"status":"alive"}` and `/readyz` returned
+`{"status":"ready"}` with only optional Prometheus and usage-metric providers
+unconfigured. Docker `load` timed out on its first attempt, but the subsequent
+remote pull confirmed the same multi-arch index digest and both child manifests.
+No keyless signature was created. The debug variant was excluded:
 Grype found three High and one Low glibc findings in its pinned BusyBox base on
 each architecture. Existing RC.13 runtime smoke results are recorded below and
 refer to the earlier published image digest, not this rebuild.

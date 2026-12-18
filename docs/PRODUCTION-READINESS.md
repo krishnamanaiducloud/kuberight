@@ -8,10 +8,12 @@ multi-architecture rebuild from that source was pushed as
 `docker.io/mohankrishna999/kuberight:0.1.0-rc.13-build.60d1e67`, digest
 `sha256:f2ee7ba692df90f622dd38039ec9e9d99760c885a7050f4b270b26a8b7641af0`.
 Trivy 0.77.0 (all severities, OS and libraries) and Grype report zero findings
-for amd64 and arm64. SPDX SBOMs and BuildKit provenance/SBOM attestations were
-generated. WSL Docker image loading timed out, so this exact rebuild was not
-runtime-smoke-tested locally or pulled back for post-push verification; it has
-no keyless signature. The chart remains `0.1.0-rc.13.1` and still uses the
+for amd64 and arm64; a fresh Trivy scan of the remote digest also found zero
+vulnerabilities on both platforms. SPDX SBOMs and BuildKit provenance/SBOM
+attestations were generated. Although the first WSL Docker load attempt timed
+out, the pushed digest was subsequently pulled and run on amd64 and arm64;
+both `/healthz` and `/readyz` returned HTTP 200. It has no keyless signature.
+The chart remains `0.1.0-rc.13.1` and still uses the
 previously published `0.1.0-rc.13` image by default. Artifact Hub now confirms
 the package listing and `verified_publisher: true`.
 

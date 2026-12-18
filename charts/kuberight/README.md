@@ -10,9 +10,10 @@ action.
 > published as `0.1.0-rc.13-build.60d1e67` with digest
 > `sha256:f2ee7ba692df90f622dd38039ec9e9d99760c885a7050f4b270b26a8b7641af0`.
 > Trivy and Grype report zero vulnerabilities for amd64 and arm64; BuildKit
-> provenance and SBOM attestations are attached. This rebuild was not runtime
-> smoke-tested locally because Docker image loading timed out in WSL. The chart
-> continues to use the published `0.1.0-rc.13` image by default. The debug image
+> provenance and SBOM attestations are attached. The pushed digest was pulled
+> and both platforms returned HTTP 200 from `/healthz` and `/readyz`; a fresh
+> all-severity Trivy scan of the remote image found zero vulnerabilities. The
+> chart continues to use the published `0.1.0-rc.13` image by default. The debug image
 > was not rebuilt: current Grype data reports four findings in its BusyBox base.
 > Artifact Hub lists this repository as a Verified Publisher. Keyless release
 > signing has not completed.
