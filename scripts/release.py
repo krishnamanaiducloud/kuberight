@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -91,7 +92,8 @@ def verify(app, chart_version):
     chart_name = f"kuberight-{chart_version}.tgz"
     expected = {chart_name, f"{chart_name}.sha256", f"{chart_name}.sigstore.json", "release-digests.txt",
                 "kuberight-linux-amd64.spdx.json", "kuberight-linux-arm64.spdx.json",
-                "kuberight-trivy-linux-amd64.json", "kuberight-trivy-linux-arm64.json", "grype-amd64.json", "grype-arm64.json"}
+                "kuberight-trivy-linux-amd64.json", "kuberight-trivy-linux-arm64.json", "grype-amd64.json", "grype-arm64.json",
+                f"kuberight-release-bundle-{app}.tar.gz", f"kuberight-release-bundle-{app}.tar.gz.sigstore.json"}
     if not expected.issubset(names):
         raise ValueError(f"release is missing assets: {sorted(expected - names)}")
     with tempfile.TemporaryDirectory(prefix="kuberight-release-verify-") as temp:
@@ -100,10 +102,40 @@ def verify(app, chart_version):
         run("sha256sum", "--check", f"{chart_name}.sha256", cwd=temp)
         run("cosign", "verify-blob", str(chart), "--bundle", f"{chart}.sigstore.json",
             "--certificate-identity", IDENTITY + tag, "--certificate-oidc-issuer", ISSUER)
-        digest_line = Path(temp, "release-digests.txt").read_text(encoding="utf-8").strip()
-        if digest_line.count("@") != 1 or not digest_line.startswith(IMAGE + "@sha256:"):
+        bundle_name = f"kuberight-release-bundle-{app}.tar.gz"
+        bundle = Path(temp, bundle_name)
+        run("cosign", "verify-blob", str(bundle), "--bundle", f"{bundle}.sigstore.json",
+            "--certificate-identity", IDENTITY + tag, "--certificate-oidc-issuer", ISSUER)
+        archive_dir = Path(temp, "release-bundle")
+        archive_dir.mkdir()
+        with tarfile.open(bundle, "r:gz") as archive:
+            members = archive.getmembers()
+            for member in members:
+                path = Path(member.name)
+                if path.is_absolute() or ".." in path.parts or member.issym() or member.islnk():
+                    raise ValueError("release bundle contains an unsafe archive path")
+            archive.extractall(archive_dir, members=members)
+        run("sha256sum", "--check", "SHA256SUMS", cwd=archive_dir)
+        manifest = json.loads(Path(archive_dir, "release-manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("version") != app or manifest.get("chartVersion") != chart_version:
+            raise ValueError("release bundle manifest versions do not match the release")
+        if manifest.get("image") != IMAGE or not re.fullmatch(r"sha256:[0-9a-f]{64}", manifest.get("indexDigest", "")):
+            raise ValueError("release bundle manifest image reference or digest is invalid")
+        import hashlib
+        raw_manifest = subprocess.run(
+            ("skopeo", "inspect", "--raw", f"oci-archive:{archive_dir}/image/kuberight.oci.tar"),
+            check=True, capture_output=True,
+        ).stdout
+        if "sha256:" + hashlib.sha256(raw_manifest).hexdigest() != manifest["indexDigest"]:
+            raise ValueError("release bundle OCI archive does not match its manifest index digest")
+        digest_file = Path(archive_dir, "image/release-digests.txt").read_text(encoding="utf-8").splitlines()
+        digests = dict(line.split("=", 1) for line in digest_file if "=" in line)
+        index_ref = digests.get("index", "")
+        if index_ref.count("@") != 1 or not index_ref.startswith(IMAGE + "@sha256:"):
             raise ValueError("release-digests.txt has an invalid image reference")
-        digest = digest_line.split("@", 1)[1]
+        digest = index_ref.split("@", 1)[1]
+        if digest != manifest["indexDigest"]:
+            raise ValueError("release-digests.txt and release manifest disagree")
         registry = registry_probe.probe(f"{IMAGE}:{app}")
         if registry.get("digest") != digest:
             raise ValueError("published image tag does not match the release digest")
@@ -111,7 +143,8 @@ def verify(app, chart_version):
             "--certificate-oidc-issuer", ISSUER, IMAGE + "@" + digest)
         run("cosign", "verify-attestation", "--type", "spdxjson", "--certificate-identity", IDENTITY + tag,
             "--certificate-oidc-issuer", ISSUER, IMAGE + "@" + digest)
-        chart_metadata = run("helm", "show", "chart", str(chart), capture=True)
+        bundled_chart = archive_dir / "chart" / chart_name
+        chart_metadata = run("helm", "show", "chart", str(bundled_chart), capture=True)
         if f"version: {chart_version}" not in chart_metadata or f"appVersion: {app}" not in chart_metadata:
             raise ValueError("downloaded Helm chart metadata does not match the release versions")
         for arch in ("amd64", "arm64"):

@@ -196,6 +196,10 @@ jobs:
             jq -e '([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length) == 1' "$index_file" >/dev/null
             jq -e '([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length) == 1' "$index_file" >/dev/null
 
+            local amd64_manifest arm64_manifest
+            amd64_manifest=$(jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' "$index_file")
+            arm64_manifest=$(jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' "$index_file")
+
             for arch in amd64 arm64; do
               local metadata
               metadata=$(skopeo inspect --override-os linux --override-arch "$arch" "oci-archive:$archive")
@@ -205,6 +209,10 @@ jobs:
             done
 
             printf '%s=%s\n' "$output_name" "$digest" >> "$GITHUB_ENV"
+            if test "$output_name" = KUBERIGHT_DIGEST; then
+              printf 'KUBERIGHT_AMD64_DIGEST=%s\nKUBERIGHT_ARM64_DIGEST=%s\n' \
+                "$amd64_manifest" "$arm64_manifest" >> "$GITHUB_ENV"
+            fi
           }
 
           validate_archive kuberight.oci.tar backend-index.json KUBERIGHT_DIGEST
@@ -454,7 +462,11 @@ jobs:
 
           test "sha256:$(skopeo inspect --raw "docker://$BACKEND_IMAGE:$VERSION" | sha256sum | awk '{print $1}')" = "$KUBERIGHT_DIGEST"
           docker buildx imagetools inspect "$BACKEND_IMAGE:$VERSION"
-          printf '%s@%s\n' "$BACKEND_IMAGE" "$KUBERIGHT_DIGEST" > release-digests.txt
+          {
+            printf 'index=%s@%s\n' "$BACKEND_IMAGE" "$KUBERIGHT_DIGEST"
+            printf 'linux/amd64=%s\n' "$KUBERIGHT_AMD64_DIGEST"
+            printf 'linux/arm64=%s\n' "$KUBERIGHT_ARM64_DIGEST"
+          } > release-digests.txt
       - name: Publish verified Helm chart to Docker Hub OCI
         if: steps.tag-preflight.outputs.chart_state == 'missing'
         shell: bash
@@ -472,7 +484,76 @@ jobs:
             --version "$CHART_VERSION" | grep -Fx "version: $CHART_VERSION"
           helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
             --version "$CHART_VERSION" | grep -Fx "appVersion: $VERSION"
+          mkdir -p /tmp/kuberight-chart-pullback
+          helm pull oci://registry-1.docker.io/mohankrishna999/kuberight \
+            --version "$CHART_VERSION" --destination /tmp/kuberight-chart-pullback
+          cmp -- "$chart" "/tmp/kuberight-chart-pullback/kuberight-${CHART_VERSION}.tgz"
           helm registry logout registry-1.docker.io
+      - name: Assemble and keyless-sign the release verification bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle_root=release-bundle
+          mkdir -p "$bundle_root/chart" "$bundle_root/image" "$bundle_root/reports" \
+            "$bundle_root/manifests" "$bundle_root/metadata"
+          chart="release-chart/kuberight-${CHART_VERSION}.tgz"
+          cp "$chart" "${chart}.sha256" "${chart}.sigstore.json" "$bundle_root/chart/"
+          cp kuberight.oci.tar release-digests.txt "$bundle_root/image/"
+          cp kuberight-linux-amd64.spdx.json kuberight-linux-arm64.spdx.json \
+            kuberight-trivy-linux-amd64.json kuberight-trivy-linux-arm64.json \
+            grype-amd64.json grype-arm64.json "$bundle_root/reports/"
+          cp deploy/manifests/*.yaml "$bundle_root/manifests/"
+          cp README.md LICENSE docs/metadata/artifacthub-repo.yml "$bundle_root/"
+          cat > "$bundle_root/INSTALL.md" <<EOF
+          # KubeRight ${VERSION} local verification bundle
+
+          Install the packaged chart:
+
+          helm upgrade --install kuberight ./chart/kuberight-${CHART_VERSION}.tgz \\
+            --namespace kuberight --create-namespace
+
+          Roll back the Helm release:
+
+          helm rollback kuberight -n kuberight
+
+          Image index: ${BACKEND_IMAGE}@${KUBERIGHT_DIGEST}
+          Source commit: ${GITHUB_SHA}
+          EOF
+          cat > "$bundle_root/validation-summary.txt" <<EOF
+          Source commit: ${GITHUB_SHA}
+          App version: ${VERSION}
+          Chart version: ${CHART_VERSION}
+          Image index digest: ${KUBERIGHT_DIGEST}
+          AMD64 manifest digest: ${KUBERIGHT_AMD64_DIGEST}
+          ARM64 manifest digest: ${KUBERIGHT_ARM64_DIGEST}
+          Trivy and Grype all-severity gates: passed on amd64 and arm64
+          Runtime smoke: passed on amd64 and arm64
+          EOF
+          python3 - <<'PY'
+          import json, os
+          with open("release-bundle/release-manifest.json", "w", encoding="utf-8") as output:
+              json.dump({
+                  "schemaVersion": 1,
+                  "version": os.environ["VERSION"],
+                  "chartVersion": os.environ["CHART_VERSION"],
+                  "sourceCommit": os.environ["GITHUB_SHA"],
+                  "image": os.environ["BACKEND_IMAGE"],
+                  "indexDigest": os.environ["KUBERIGHT_DIGEST"],
+                  "platformManifests": {
+                      "linux/amd64": os.environ["KUBERIGHT_AMD64_DIGEST"],
+                      "linux/arm64": os.environ["KUBERIGHT_ARM64_DIGEST"],
+                  },
+              }, output, sort_keys=True, indent=2)
+          PY
+          (cd "$bundle_root" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) > release-bundle.SHA256SUMS.tmp
+          mv release-bundle.SHA256SUMS.tmp "$bundle_root/SHA256SUMS"
+          bundle="kuberight-release-bundle-${VERSION}.tar.gz"
+          tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 \
+            --numeric-owner -czf "$bundle" -C "$bundle_root" .
+          cosign sign-blob "$bundle" --bundle "${bundle}.sigstore.json" --yes
+          cosign verify-blob "$bundle" --bundle "${bundle}.sigstore.json" \
+            --certificate-identity "https://github.com/krishnamanaiducloud/kuberight/.github/workflows/release.yaml@refs/tags/v$VERSION" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
       - name: Create or complete GitHub release
         uses: softprops/action-gh-release@e598afbe1493e6b1bafb1f389cabb956eab91231 # v3.0.3
         with:
@@ -492,3 +573,5 @@ jobs:
             kuberight-trivy-linux-arm64.json
             grype-amd64.json
             grype-arm64.json
+            kuberight-release-bundle-${{ needs.version.outputs.version }}.tar.gz
+            kuberight-release-bundle-${{ needs.version.outputs.version }}.tar.gz.sigstore.json

@@ -4,6 +4,7 @@
 
 - App `0.1.0-rc.14`, dashboard package `0.1.0-rc.14`, chart `0.1.0-rc.14.1`.
 - Prepared on `codex/kuberight-rc14-local-release-prep`; it is not merged into `main`, tagged, or published. The GitHub Actions workflows were not run, as requested.
+- Local WSL2 validation passed Go race tests, frontend lint/typecheck/build and 74 unit tests, 58 desktop/mobile browser tests, strict Helm lint, manifest checks, all-severity amd64/arm64 scans (Trivy 0, Grype 0), both architecture health/readiness smoke tests, and a packaged-chart install plus live browser tests on Kind 1.37 with sample workloads. Exact digests and report inventory are in [validation evidence](VALIDATION-EVIDENCE.md).
 - RC13 remains the latest published image/chart and Artifact Hub listing. No RC14 digest, chart publication, GitHub release, keyless signature, or production approval is claimed.
 - The release candidate must pass the local WSL build, all-severity scans, packaged-chart deployment and browser checks in the attached validation bundle. Publication requires reviewed source on `main` and the trusted release workflow.
 - Existing Verified Publisher registration is retained; repository metadata ID: `5f8a019b-c5aa-480b-b2e9-53756846a757`.

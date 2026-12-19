@@ -2,6 +2,36 @@
 
 Only commands actually executed are listed. Later rounds supersede earlier rows for the same gate.
 
+## RC14 local validation - 2026-12-18 (`8cbdc878ddcb88dc94c99bf6835d0f72db046a4e`)
+
+This is local WSL2 evidence for the RC14 candidate branch. No GitHub Actions
+workflow was started, and RC14 was not tagged, signed, or published. These
+results do not replace the trusted GitHub release workflow or production
+signoff.
+
+| Gate | Result |
+|---|---|
+| Go modules, vet, race suite | `go mod verify`, `go vet ./...`, and `go test -race ./...` passed in Go 1.27.5. |
+| Dashboard | Node 26.13.1 `npm ci`, lint, typecheck, production build, and 74 unit tests passed. |
+| Browser | 58 Playwright desktop/mobile Chromium E2E tests passed; after deployment, both live Playwright tests passed, including axe WCAG 2.1 AA checks. |
+| Helm and manifests | Helm 4.3.1 strict lint passed; all six profiles rendered; committed manifests passed `scripts/render-manifests.sh --check`. Chart `0.1.0-rc.14.1` packaged and installed from the `.tgz`. |
+| Release workflow | actionlint passed for release and Artifact Hub metadata workflows. Registry probe unit tests passed 4/4; RC13 registry lookup returned present and RC14 returned missing. |
+| Production image build | WSL2 Buildx built production only for linux/amd64 and linux/arm64 with provenance and SBOM attestations. OCI index digest `sha256:efaaa6147235a5dc1b6e7bb98225739bef15c7873c6fae694fb3d317806089c4`; amd64 manifest `sha256:9dfee541ea0a619e725c471f1f20b6002fabbc3fd1d9cd05c977f8e7a7516c3a`; arm64 manifest `sha256:30868020ff0b9e2fd41247ad1f8268763ee1bc55cf7050db87eb8e2ff50d41a6`. |
+| Image security | Trivy 0.77.0, UNKNOWN through LOW, OS and libraries: 0 findings on both architectures, 59 packages inventoried each. Grype: 0 matches on each architecture. SPDX SBOMs each contain 60 packages. |
+| Runtime smoke | Exact local amd64 and emulated arm64 images ran read-only with `/tmp` tmpfs; `/healthz` and `/readyz` returned HTTP 200 on both. |
+| Local cluster | Packaged chart deployed on a fresh Kind 1.37 cluster with the cluster-wide read-only profile. KubeRight, `sample-web`, and `sample-api` were Ready; inventory API returned available=true and 7 workloads. |
+| Live application | `/api/v1/version` reported `0.1.0-rc.14`, commit `8cbdc878ddcb88dc94c99bf6835d0f72db046a4e`; live browser tests confirmed the inventory UI, no sign-in prompt, no serious accessibility findings, and the complete favicon set. |
+| Artifact checksums | OCI archive SHA-256 `80b773dd57d7a4cf3f93fc53dacf4b2213a86a39dfba3744dc844d079fecd647`; Helm chart SHA-256 `5b3cebff3c31ed189278906ec1ba21d62b1ec3b3186165e375109f5efaabe28c`. |
+
+The reports, both SPDX SBOMs, the multi-architecture OCI archive, the packaged
+chart, and a sanitized summary are in the local bundle generated for this run.
+They are unsigned local validation artifacts; no public digest, signature,
+GitHub release URL, or Artifact Hub package URL exists for RC14. RC13 remains
+the latest published version. Production readiness remains **NO-GO** pending
+the external OpenShift, security boundary, penetration assessment, and
+recommendation accuracy/performance evidence described in
+[PRODUCTION-READINESS.md](PRODUCTION-READINESS.md).
+
 ## Production image rebuild - 2026-12-18 (`60d1e67d3cbc56c3fda544e7a725c488c7591385`)
 
 From the exact source commit above, WSL built and pushed production OCI image
