@@ -151,6 +151,7 @@ Recommendations generated from Prometheus carry an `assessment`:
 The assessment covers:
 
 - **Quantities:** Kubernetes quantities (`250m`, `512Mi`), rounded to `5m` above one core and to whole MiB.
+- **CPU constraint evidence:** a structured summary keeps CFS quota throttling, CPU wait pressure (PSI), and samples pinned near a configured limit separate. Each source reports availability independently; `unknown` means no evidence source was available, while `not_observed` means available sources stayed below their thresholds. These are symptoms, not root-cause findings.
 - **Margins:** dynamic safety margins. The policy base gains additions for variability (up to 25 points), regular bursts (10), forecast uncertainty (up to 20), and high-criticality or stateful workloads (10 and 5).
 - **Validation windows:** multi-window validation over recent sub-windows.
 - **Held-back test:** the recommendation is sized on the first 70% of the history and checked against the last 30%.

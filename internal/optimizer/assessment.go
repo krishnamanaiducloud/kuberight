@@ -160,6 +160,22 @@ type Savings struct {
 	MemoryBytes int64 `json:"memoryBytes"`
 }
 
+// CPUConstraint summarizes evidence that may make observed CPU demand lower
+// than the workload's unconstrained demand. Signals are reported separately;
+// this assessment does not infer a root cause from correlation.
+type CPUConstraint struct {
+	Status               string   `json:"status"`
+	Signals              []string `json:"signals"`
+	ThrottlingAvailable  bool     `json:"throttlingAvailable"`
+	ThrottlingRatio      float64  `json:"throttlingRatio"`
+	ThrottlingPeakRatio  float64  `json:"throttlingPeakRatio"`
+	PressureAvailable    bool     `json:"pressureAvailable"`
+	PressureRatio        float64  `json:"pressureRatio"`
+	PressurePeakRatio    float64  `json:"pressurePeakRatio"`
+	LimitSaturationKnown bool     `json:"limitSaturationKnown"`
+	LimitPinned          bool     `json:"limitPinned"`
+}
+
 // Assessment is the evidence and verdict for a recommendation.
 type Assessment struct {
 	Status          string            `json:"status"`
@@ -168,6 +184,7 @@ type Assessment struct {
 	Current         Quantities        `json:"current"`
 	Recommended     Quantities        `json:"recommended"`
 	SafetyMargins   SafetyMargins     `json:"safetyMargins"`
+	CPUConstraint   *CPUConstraint    `json:"cpuConstraint,omitempty"`
 	Seasonality     stats.Seasonality `json:"seasonality"`
 	Validation      []WindowCheck     `json:"validation"`
 	OutOfSample     OutOfSample       `json:"outOfSample"`
@@ -658,6 +675,7 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 		Current:       quantities(input.CPURequestsMilli, input.CPULimitMilli, input.MemoryRequestsBytes, input.MemoryLimitBytes),
 		Recommended:   quantities(values.cpuRequest, values.cpuLimit, values.memoryRequest, values.memoryLimit),
 		SafetyMargins: SafetyMargins{CPU: fact.cpuMargin, Memory: fact.memoryMargin},
+		CPUConstraint: assessCPUConstraint(input),
 		QoS:           fact.qos,
 		Checks:        append(append([]Check{}, fact.limitRangeChecks...), quotaChecks(input, values)...),
 		StatusReasons: []string{},
@@ -818,6 +836,42 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 		explain("KubeRight does not size resources that another controller manages.")
 	}
 	return assessment
+}
+
+func assessCPUConstraint(input Input) *CPUConstraint {
+	result := &CPUConstraint{
+		Status: "unknown", Signals: []string{},
+		ThrottlingAvailable:  input.ObservedCPUThrottlingAvailable,
+		ThrottlingRatio:      input.ObservedCPUThrottlingRatio,
+		ThrottlingPeakRatio:  input.ObservedCPUThrottlingPeakRatio,
+		PressureAvailable:    input.ObservedCPUPressureAvailable,
+		PressureRatio:        input.ObservedCPUPressureRatio,
+		PressurePeakRatio:    input.ObservedCPUPressurePeakRatio,
+		LimitSaturationKnown: input.CPULimitMilli > 0 && len(input.CPUSamplesMilli) > 0,
+	}
+	if result.LimitSaturationKnown {
+		for _, sample := range input.CPUSamplesMilli {
+			if sample >= float64(input.CPULimitMilli)*pinnedLimitFraction {
+				result.LimitPinned = true
+				break
+			}
+		}
+	}
+	if input.ObservedCPUThrottlingAvailable && (input.ObservedCPUThrottlingRatio >= throttlingThreshold || input.ObservedCPUThrottlingPeakRatio >= peakThrottlingThreshold) {
+		result.Signals = append(result.Signals, "quota_throttling")
+	}
+	if input.ObservedCPUPressureAvailable && (input.ObservedCPUPressureRatio >= cpuPressureThreshold || input.ObservedCPUPressurePeakRatio >= cpuPressurePeakThreshold) {
+		result.Signals = append(result.Signals, "cpu_wait_pressure")
+	}
+	if result.LimitPinned {
+		result.Signals = append(result.Signals, "limit_saturation")
+	}
+	if len(result.Signals) > 0 {
+		result.Status = "constrained"
+	} else if result.ThrottlingAvailable || result.PressureAvailable || result.LimitSaturationKnown {
+		result.Status = "not_observed"
+	}
+	return result
 }
 
 // riskScore places the categorical risk on a 0-1 scale and orders

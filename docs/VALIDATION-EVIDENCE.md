@@ -2,6 +2,32 @@
 
 Only commands actually executed are listed. Later rounds supersede earlier rows for the same gate.
 
+## Structured CPU constraint follow-up - 2026-12-18 (local working tree)
+
+**Scope:** worktree based on `codex/kuberight-rc14-local-release-prep` at
+`9fb0d7e5730bedf610bb780413bf702c31be5c63`. This follow-up adds optional
+`assessment.cpuConstraint` evidence for quota throttling, CPU wait pressure,
+and CPU limit saturation. `unknown` means no source is available;
+`not_observed` means available evidence stayed below thresholds. This is
+symptom evidence, not root-cause attribution. Optionality preserves older
+stored assessments and API clients.
+
+| Gate | Result |
+|---|---|
+| Optimizer | Go 1.27.5 `go test -race ./internal/optimizer` and `go vet ./internal/optimizer` passed, including quota-only, PSI-only, limit-pinned, combined, measured-zero, and unavailable-evidence cases. |
+| Dashboard | Node 26: `npm ci` (296 packages), lint, typecheck, 26 test files / 75 unit tests, and production build passed. |
+| Browser | The recommendation-evidence Playwright test passed on desktop and mobile (2/2) with CI's two-worker configuration. A full 58-case run was not completed in this follow-up. |
+| API contract | `scripts/verify-openapi-contract.py` passed (54 operations, 19 dashboard endpoints, 6 critical schemas); comparison to `origin/main` found no breaking `/api/v1` changes. |
+| Local image security | Local linux/amd64 production image; Trivy 0.77.0 scanned all severities (UNKNOWN through CRITICAL), OS and Go binary: 0 findings. Grype 0.124.0: no vulnerabilities, including negligible. Image digest `sha256:820fdb42960d298e9eb33e4b53c3c5553eb032b031b5412357b09d16ff172424`. This is a local single-architecture build, not a published artifact. |
+| Runtime smoke | Exact local image ran read-only as UID 65532 with `/tmp` tmpfs. `/healthz`, `/readyz`, `/api/v1/version`, and the embedded dashboard returned healthy responses/HTTP 200. |
+| Disposable Kind sample | Loaded the local image into the existing disposable RC14 Kind cluster and upgraded only the `kuberight` release. KubeRight reported ready; `/api/v1/workloads?namespace=samples` returned both healthy `sample-api` and `sample-web` Deployments. No sample workload was changed. |
+| Live browser | Not verified. The WSL Playwright live runner timed out at the WSL service boundary; the local browser-access host also reported unavailable. Direct Windows HTTP checks to the forwarded dashboard and API succeeded. |
+| Publication | No GitHub Actions workflow, tag, release, public image/chart push, or Artifact Hub update was run. RC14 remains local-only. |
+
+This evidence validates the focused feature path; it does not establish
+production readiness, a live OpenShift deployment, representative accuracy,
+or independent security review. The live browser gate remains open.
+
 ## RC14 local validation - 2026-12-18 (`8cbdc878ddcb88dc94c99bf6835d0f72db046a4e`)
 
 This is local WSL2 evidence for the RC14 candidate branch. No GitHub Actions

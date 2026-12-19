@@ -2127,6 +2127,8 @@ components:
           $ref: "#/components/schemas/Quantities"
         safetyMargins:
           $ref: "#/components/schemas/SafetyMargins"
+        cpuConstraint:
+          $ref: "#/components/schemas/CPUConstraint"
         seasonality:
           $ref: "#/components/schemas/Seasonality"
         validation:
@@ -2163,6 +2165,30 @@ components:
         explanation:
           type: array
           items: { type: string }
+
+    CPUConstraint:
+      type: object
+      additionalProperties: false
+      description: |
+        Separate evidence for CPU quota throttling, CPU wait pressure, and
+        configured-limit saturation. Signals describe symptoms, not root cause.
+        `unknown` means none of the evidence sources was available; missing
+        telemetry must not be interpreted as a healthy zero.
+      required: [status, signals, throttlingAvailable, throttlingRatio, throttlingPeakRatio, pressureAvailable, pressureRatio, pressurePeakRatio, limitSaturationKnown, limitPinned]
+      properties:
+        status: { type: string, enum: [unknown, not_observed, constrained] }
+        signals:
+          type: array
+          uniqueItems: true
+          items: { type: string, enum: [quota_throttling, cpu_wait_pressure, limit_saturation] }
+        throttlingAvailable: { type: boolean }
+        throttlingRatio: { type: number, minimum: 0, maximum: 1 }
+        throttlingPeakRatio: { type: number, minimum: 0, maximum: 1 }
+        pressureAvailable: { type: boolean }
+        pressureRatio: { type: number, minimum: 0, maximum: 1 }
+        pressurePeakRatio: { type: number, minimum: 0, maximum: 1 }
+        limitSaturationKnown: { type: boolean }
+        limitPinned: { type: boolean }
 
     MemoryRisk:
       type: object

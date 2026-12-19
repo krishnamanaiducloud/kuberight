@@ -235,6 +235,18 @@ export type Stability = {
 }
 
 export type AssessmentStatus = 'recommend' | 'hold' | 'insufficient_data' | 'unsupported' | 'no_change'
+export type CPUConstraint = {
+  status: 'unknown' | 'not_observed' | 'constrained'
+  signals: Array<'quota_throttling' | 'cpu_wait_pressure' | 'limit_saturation'>
+  throttlingAvailable: boolean
+  throttlingRatio: number
+  throttlingPeakRatio: number
+  pressureAvailable: boolean
+  pressureRatio: number
+  pressurePeakRatio: number
+  limitSaturationKnown: boolean
+  limitPinned: boolean
+}
 export type CheckStatus = 'pass' | 'fail' | 'adjusted' | 'unknown' | 'not_applicable'
 export type Quantities = { cpuRequest: string; cpuLimit?: string; memoryRequest: string; memoryLimit?: string }
 export type MarginBreakdown = { base: number; variability: number; burst: number; uncertainty: number; criticality: number; total: number }
@@ -287,6 +299,7 @@ export type Assessment = {
   current: Quantities
   recommended: Quantities
   safetyMargins: { cpu: MarginBreakdown; memory: MarginBreakdown }
+  cpuConstraint?: CPUConstraint
   seasonality?: { periodSteps: number; strength: number; detected: boolean }
   validation: WindowCheck[]
   outOfSample: OutOfSample
