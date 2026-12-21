@@ -33,7 +33,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # which provides /bin/sh for troubleshooting and runs as non-root.
 # Build it only on purpose: docker build --target debug.
 # The production image below has no shell; use it everywhere else.
-FROM cgr.dev/chainguard/busybox:latest@sha256:cba9ea60c0a453ae15c4d649c837e14a7c26ea1ea58bf36abd7122eae5faa1fa AS debug
+FROM cgr.dev/chainguard/busybox:latest@sha256:5cc325df5c1f18981560c1fdd8284a342e8d30d653537e963c64a05d6b6ac0a3 AS debug
 ARG VERSION=dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
