@@ -4,7 +4,10 @@
 
 KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a single Go service that serves the API, the React dashboard, recommendations, diagnostics, and a built-in forecasting engine, installed with a Helm chart or standalone manifests. It needs only an existing Prometheus.
 
-> **Held release candidate:** the working tree targets `0.1.0-rc.12`; the latest published production and debug images are `0.1.0-rc.11`. This working tree has not passed hosted CI and no signed `rc.12` release exists. Verify a signed release and its digest before deploying; a source checkout, chart version, or Dockerfile is not proof an image exists.
+> [Artifact Hub](https://artifacthub.io/packages/helm/kuberight/kuberight)
+> lists chart `0.1.0-rc.13.1` for app `0.1.0-rc.13`. Use the chart version
+> with Helm. The shorter tag resolves to a container image. Verified Publisher
+> establishes repository control. Production approval remains open.
 
 ## Helm chart
 
@@ -17,14 +20,13 @@ only after the reviewed release workflow and zero-vulnerability scans pass.
 See [Helm chart publishing](docs/helm-publishing.md) for maintainer steps.
 
 ```sh
-helm registry login registry-1.docker.io -u <dockerhub-username>
 helm upgrade --install kuberight \
   oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.12 --namespace kuberight --create-namespace
+  --version 0.1.0-rc.13.1 --namespace kuberight --create-namespace
 ```
 
-RC.12 remains HELD; the chart is not a claim of production readiness. Review
-the production readiness and known limitations reports before evaluating it.
+Before deployment, review the [production readiness report](docs/PRODUCTION-READINESS.md)
+and [known limitations](docs/known-limitations.md).
 
 ## What works today
 

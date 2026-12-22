@@ -1,6 +1,17 @@
 # Release status
 
-## Current source candidate (2026-12-13)
+## Catalog maintenance on December 22, 2026
+
+The [published chart](https://artifacthub.io/packages/helm/kuberight/kuberight)
+is `0.1.0-rc.13.1` for app `0.1.0-rc.13`. The repository has Verified Publisher
+status. Its tracking log identified 16 container image tags as missing a
+Helm layer. The [repository metadata](metadata/artifacthub-repo.yml) excludes
+those image tags from Helm indexing. The published chart and application
+digests are unchanged. This metadata correction does not grant production
+approval or publish a new application release. See the
+[verification procedure](helm-publishing.md#verify-the-catalog).
+
+## Earlier source candidate (2026-12-13)
 
 - Candidate: `0.1.0-rc.13`; chart, app, and dashboard package versions are aligned.
 - Status: local validation passed for frontend lint, type-check, 74 unit tests, production build, zero-finding npm audit, all 58 desktop/mobile browser and accessibility cases, strict Helm lint, all four profile renders, and manifest freshness. Local amd64 production/debug images built, passed Trivy all-severity and Grype scans with zero findings, generated SPDX SBOMs, and returned healthy `/healthz` and `/readyz`. Hosted RC.13 CI, multi-architecture release scans, and publication remain pending.

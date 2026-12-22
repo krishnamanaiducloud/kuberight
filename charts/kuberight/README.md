@@ -5,9 +5,9 @@ recommendations. Its ServiceAccount is read-only: it does not patch or restart
 workloads. Applying an approved recommendation remains an operator or GitOps
 action.
 
-> **Release status:** `0.1.0-rc.13` is the next release candidate after RC.12
-> failed a hosted browser test. RC.13 has not passed hosted gates or been
-> published. Production readiness remains **not established**. Review the
+> [Artifact Hub](https://artifacthub.io/packages/helm/kuberight/kuberight)
+> lists chart `0.1.0-rc.13.1` for image `0.1.0-rc.13`. Use the full chart
+> version in every Helm command. Production approval remains open. Review the
 > [production readiness report](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md)
 > and [known limitations](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/known-limitations.md)
 > before evaluation. This chart release does not mean production certification.
@@ -40,11 +40,9 @@ Artifact Hub is a catalog; the OCI package and application image are pulled
 from Docker Hub. The repository is `oci://registry-1.docker.io/mohankrishna999/kuberight`.
 
 ```sh
-helm registry login registry-1.docker.io -u <dockerhub-username>
-
 helm upgrade --install kuberight \
   oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 \
+  --version 0.1.0-rc.13.1 \
   --namespace kuberight --create-namespace
 ```
 
@@ -91,16 +89,16 @@ Examples:
 
 ```sh
 helm pull oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 --untar
+  --version 0.1.0-rc.13.1 --untar
 
 # OpenShift: review the Route and configure namespace/network access.
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 -n kuberight --create-namespace \
+  --version 0.1.0-rc.13.1 -n kuberight --create-namespace \
   -f kuberight/profiles/openshift.yaml
 
 # Fleet-wide inventory: intentionally requests cluster-scoped read access.
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 -n kuberight --create-namespace \
+  --version 0.1.0-rc.13.1 -n kuberight --create-namespace \
   -f kuberight/profiles/cluster-wide.yaml
 ```
 
@@ -131,9 +129,9 @@ View defaults and the complete schema:
 
 ```sh
 helm show values oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13
+  --version 0.1.0-rc.13.1
 helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13
+  --version 0.1.0-rc.13.1
 ```
 
 Important values:
@@ -161,9 +159,9 @@ release. Review the rendered changes before applying them:
 
 ```sh
 helm template kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 -n kuberight -f values.yaml
+  --version 0.1.0-rc.13.1 -n kuberight -f values.yaml
 helm upgrade kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13 -n kuberight -f values.yaml --wait --timeout 5m
+  --version 0.1.0-rc.13.1 -n kuberight -f values.yaml --wait --timeout 5m
 ```
 
 Helm rollback does not reverse database migrations. Confirm the target binary

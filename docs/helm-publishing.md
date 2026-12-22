@@ -1,89 +1,106 @@
 # Publishing the KubeRight Helm chart
 
-The public catalog is [Artifact Hub](https://artifacthub.io/). The chart and
-its Artifact Hub repository metadata are stored as OCI artifacts in Docker Hub,
-following Artifact Hub's [Helm OCI repository instructions](https://artifacthub.io/docs/topics/repositories/helm-charts/).
-The chart OCI reference is:
+[Artifact Hub](https://artifacthub.io/packages/helm/kuberight/kuberight) indexes
+the existing Docker Hub repository `oci://registry-1.docker.io/mohankrishna999/kuberight`.
+Keep the repository URL and its assigned ID together. A second registration
+would create a different identity.
 
-```text
-oci://registry-1.docker.io/mohankrishna999/kuberight
+## Choose the correct version
+
+| Artifact | Example tag | Purpose |
+| --- | --- | --- |
+| Application | `0.1.0-rc.13` | Container image used by workloads |
+| Helm chart | `0.1.0-rc.13.1` | Package installed by Helm |
+| Debug or rebuild image | `0.1.0-rc.13-debug`, `0.1.0-rc.13-build.60d1e67` | Container images only |
+| Repository metadata | `artifacthub.io` | Ownership and indexing rules |
+| Metadata snapshot | `0.0.0-artifacthub.1` | Versioned copy of the same metadata manifest |
+
+Helm and Docker use the same tag namespace. Keep the release tag aligned
+with the application and dashboard. Append a positive revision to the RC
+number for the chart version. Never reuse a published tag for another
+artifact. A stable release requires a separately reviewed version scheme
+and catalog filter before publication.
+
+Tag releases require the reviewed source on `main` and the existing release
+workflow. Retain its image scans, SBOMs, signatures, tests and checksum checks.
+Require zero findings from Trivy and Grype on both Linux architectures.
+Publish the exact signed chart bytes. A rebuild can change the archive
+checksum. Do not overwrite an existing release to repair catalog metadata.
+
+## Verify the published package
+
+Use Helm 3.8 or newer and a clean temporary directory. No cluster is required.
+
+```bash
+set -euo pipefail
+repo=registry-1.docker.io/mohankrishna999/kuberight
+work=$(mktemp -d)
+helm pull "oci://$repo" --version 0.1.0-rc.13.1 --destination "$work"
+chart="$work/kuberight-0.1.0-rc.13.1.tgz"
+echo "bda8400c3c02639effdd3b8da04cf83c36ddcd39e061442cb44222e6c465c33f  $chart" | sha256sum -c -
+helm show chart "$chart"
+helm template kuberight "$chart" --kube-version 1.37.0 > "$work/rendered.yaml"
+grep -F 'docker.io/mohankrishna999/kuberight:0.1.0-rc.13"' "$work/rendered.yaml"
 ```
 
-Artifact Hub is an index/catalog, not a chart registry. The OCI registry stores
-the chart and application image. Add one Artifact Hub repository for this OCI
-chart, using the exact OCI reference above. A chart upload alone does not make
-the package appear in the catalog until that repository is registered and
-processed.
+These hashes apply only to the published RC13 chart. Its OCI manifest digest
+is `sha256:85e08241f3e29bc50cb4a3ac74410626ed3bb00fe97484ea93b397fd2c9a8fff`.
 
-## Release requirements
+## Prevent tracking errors
 
-The release workflow packages and signs the chart, blocks publication if
-Trivy or Grype finds any vulnerability in either supported image architecture,
-publishes the verified image, and pushes the same chart archive to the OCI
-repository. It runs only for a version tag whose commit is reachable from
-`main`. Direct chart uploads bypass the signed-release and no-vulnerability
-gates and must not be used for a release.
+Artifact Hub treats semantic version tags in a Helm OCI repository as chart
+candidates. Image indexes contain no Helm chart layer, so an unfiltered
+image produces `layer not found`. The [metadata rules](metadata/artifacthub-repo.yml)
+match the package name and anchored version expressions. A broad match can
+remove real chart versions from the catalog. Only exclude confirmed
+non-chart tags. Inspect unexpected tags with `oras manifest fetch` before
+changing the rules. Investigate any real broken chart separately.
 
-1. Use the repository release workflow and a semver tag that exactly matches
-   `Chart.yaml`, `appVersion`, and the dashboard version. The release workflow
-   requires the tagged commit to be reachable from `main`.
-2. Run the release quality gates before publishing. Build the production image
-   for `linux/amd64` and `linux/arm64`; scan every OS and application package
-   with Trivy at all severities and Grype through `negligible`. **Do not publish
-   when either scanner reports a vulnerability.** Include SBOMs, verify
-   signatures and chart checksum, and smoke test the production image.
-3. Run `helm lint --strict`, package the chart with the release and app
-   versions, render all supported profiles, and inspect the package contents
-   (`README.md`, `LICENSE`, profiles, and dashboards must be present).
-4. Authenticate to Docker Hub through the release environment's scoped secret.
-   Do not place a token in source control, logs, command arguments, or a local
-   example file.
-5. Add/register the OCI repository in the Artifact Hub account after the first
-   chart push. Copy the repository's own ID into
-   `docs/metadata/artifacthub-repo.yml`; do not use an ID from another project.
-6. Merge that metadata change to `main`, then run the **Publish Artifact Hub
-   verification metadata** workflow. It pushes the `artifacthub.io` OCI tag
-   with the required Artifact Hub media type and pulls it back for a byte-for-
-   byte check. The Verified Publisher badge appears after Artifact Hub's next
-   successful processing run.
-7. Pull the chart back from OCI, verify chart/app versions and SHA-256, render
-   it, and confirm the package is indexed with the expected README, license,
-   image, and links.
+Run these checks before updating metadata. The tests check the repository ID,
+the historical image tags, the current app and chart, and retained revisions.
 
-Example chart package/push commands (run only after the release gate passes):
-
-```sh
-VERSION=0.1.0-rc.13
+```bash
+go test -mod=readonly -count=1 ./scripts/artifacthub
 helm lint --strict charts/kuberight
-helm package charts/kuberight --version "$VERSION" --app-version "$VERSION" \
-  --destination release-chart
-sha256sum "release-chart/kuberight-${VERSION}.tgz" \
-  > "release-chart/kuberight-${VERSION}.tgz.sha256"
-helm push "release-chart/kuberight-${VERSION}.tgz" \
-  oci://registry-1.docker.io/mohankrishna999
-
-# Publish OCI repository metadata after ORAS is installed and registry auth is set:
-oras push registry-1.docker.io/mohankrishna999/kuberight:artifacthub.io \
-  --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
-  docs/metadata/artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
+bash scripts/render-manifests.sh --check
 ```
 
-The Artifact Hub repository ID is assigned only after the repository is added
-to the owning account. It is not the Docker Hub account ID, GitHub repository
-ID, or the ID of another Artifact Hub repository.
+The manual metadata workflow publishes from `docs/metadata` so the layer's
+title is exactly `artifacthub-repo.yml`. Authenticate through scoped registry
+credentials. Preserve the repository ID. Do not add credentials to this file.
+Pull it back with ORAS and compare against the reviewed source.
 
-## Current disposition
+```bash
+repo=registry-1.docker.io/mohankrishna999/kuberight
+work=$(mktemp -d)
+oras pull "$repo:artifacthub.io" --output "$work"
+cmp docs/metadata/artifacthub-repo.yml "$work/artifacthub-repo.yml"
+```
 
-The checked-in chart version is `0.1.0-rc.13`. RC.12 was not published because
-the hosted release quality gate failed in a mobile browser contract test.
-The RC.13 mobile range regression, strict Helm lint, and generated-manifest
-freshness passed locally; all hosted gates, including image vulnerability
-scans, are still required before publication. Register KubeRight's OCI
-repository in Artifact Hub and set its own repository ID before publishing the
-Verified Publisher metadata. Production readiness is not established. Do not
-describe the chart as production certified. Current known gaps and evidence
-are linked from the
-[chart README](../charts/kuberight/README.md) and
-[validation evidence](VALIDATION-EVIDENCE.md). A publish must be tied to the
-reviewed source commit, release pipeline, image digest, and vulnerability
-reports for that exact commit.
+[Artifact Hub's tracker](https://github.com/artifacthub/hub/blob/v1.26.0/internal/repo/manager.go#L639-L645)
+hashes the semantic version list before reading metadata. Replacing the
+`artifacthub.io` tag alone can leave the previous log visible. For a standalone
+metadata correction, first verify the current metadata by digest and byte
+comparison. A new, unused `0.0.0-artifacthub.N` snapshot of that same manifest
+allows the tracker to detect the change. Verify the rule excludes the new
+snapshot before tagging it. Never create a fake chart or change an image tag.
+For rollback, restore the prior reviewed metadata by digest, check its rules
+against all live tags including any snapshots, and verify the next scan.
+
+## Verify the catalog
+
+After the next tracking cycle, check the public record and the package separately.
+
+```bash
+curl -fsS 'https://artifacthub.io/api/v1/repositories/search?name=kuberight' |
+  jq -e '.[] | select(.repository_id == "5f8a019b-c5aa-480b-b2e9-53756846a757") |
+    {verified_publisher, last_tracking_ts, last_tracking_errors, digest}'
+curl -fsS 'https://artifacthub.io/api/v1/packages/helm/kuberight/kuberight' |
+  jq '{version, app_version, verified: .repository.verified_publisher, security_report_summary}'
+```
+
+Require a fresh tracking timestamp, no tracking errors, the expected chart and
+app versions, and Verified Publisher. Review security results independently.
+The badge verifies control of the repository. It does not certify image safety.
+See the [OCI instructions](https://artifacthub.io/docs/topics/repositories/helm-charts/#oci-support)
+and [ignore rule format](https://github.com/artifacthub/hub/blob/v1.26.0/docs/metadata/artifacthub-repo.yml#L29-L47).

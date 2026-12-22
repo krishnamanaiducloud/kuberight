@@ -1,7 +1,11 @@
-# OCI repository metadata for the KubeRight Helm chart.
-#
-# After adding oci://registry-1.docker.io/mohankrishna999/kuberight in the
-# Artifact Hub control panel, copy the repository ID from its repository card
-# here to enable the Verified Publisher ownership check. Never reuse the ID
-# from another project (for example, Pipeline Atlas).
-repositoryID: ""
+# Artifact Hub Helm repository at oci://registry-1.docker.io/mohankrishna999/kuberight
+repositoryID: "5f8a019b-c5aa-480b-b2e9-53756846a757"
+
+ignore:
+  # Application images have one RC number. Helm revisions add another
+  # numeric component, e.g. 0.1.0-rc.13.1. Never match that component.
+  - name: kuberight
+    version: '^0\.1\.0-rc\.[1-9][0-9]*(-debug|-build\.[0-9a-f]{7,40})?$'
+  # Versioned copies of this repository metadata are not Helm packages.
+  - name: kuberight
+    version: '^0\.0\.0-artifacthub\.[1-9][0-9]*$'

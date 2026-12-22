@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      chart_version: ${{ steps.version.outputs.chart_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +30,9 @@ jobs:
         run: |
           set -euo pipefail
           tag=${GITHUB_REF_NAME}
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || {
+          number='(0|[1-9][0-9]*)'
+          core="${number}\.${number}\.${number}"
+          [[ "$tag" =~ ^v${core}(-rc\.${number})?$ ]] || {
             echo "release tag must match vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-rc.N" >&2
             exit 1
           }
@@ -38,10 +41,16 @@ jobs:
           app_version=$(awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2; exit }' charts/kuberight/Chart.yaml)
           dashboard_version=$(awk -F'"' '$2 == "version" { print $4; exit }' web/package.json)
           dashboard_lock_version=$(awk -F'"' '$2 == "version" { print $4; exit }' web/package-lock.json)
-          test "$version" = "$chart_version" || {
-            echo "release tag $version does not match chart version $chart_version" >&2
+          # The chart and image share one OCI repository and must never share a tag.
+          if [[ "$version" == *-rc.* ]]; then
+            [[ "$chart_version" =~ ^"$version"\.[1-9][0-9]*$ ]] || {
+              echo "RC chart version must be $version followed by a positive numeric revision, e.g. $version.1" >&2
+              exit 1
+            }
+          elif [[ ! "$chart_version" =~ ^${core}$ || "$chart_version" == "$version" ]]; then
+            echo "stable chart version must be MAJOR.MINOR.PATCH and differ from image version $version" >&2
             exit 1
-          }
+          fi
           test "$version" = "$app_version" || {
             echo "release tag $version does not match chart appVersion $app_version" >&2
             exit 1
@@ -59,6 +68,7 @@ jobs:
             exit 1
           }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "chart_version=$chart_version" >> "$GITHUB_OUTPUT"
 
   quality-gates:
     needs: version
@@ -78,6 +88,7 @@ jobs:
     env:
       BACKEND_IMAGE: docker.io/mohankrishna999/kuberight
       VERSION: ${{ needs.version.outputs.version }}
+      CHART_VERSION: ${{ needs.version.outputs.chart_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,11 +103,11 @@ jobs:
           mkdir -p release-chart
           helm lint --strict charts/kuberight
           helm package charts/kuberight \
-            --version "$VERSION" --app-version "$VERSION" \
+            --version "$CHART_VERSION" --app-version "$VERSION" \
             --destination release-chart
-          chart="release-chart/kuberight-${VERSION}.tgz"
+          chart="release-chart/kuberight-${CHART_VERSION}.tgz"
           test -s "$chart"
-          helm show chart "$chart" | grep -Fx "version: $VERSION"
+          helm show chart "$chart" | grep -Fx "version: $CHART_VERSION"
           helm show chart "$chart" | grep -Fx "appVersion: $VERSION"
           sha256sum "$chart" > "${chart}.sha256"
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
@@ -380,7 +391,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chart="release-chart/kuberight-${VERSION}.tgz"
+          chart="release-chart/kuberight-${CHART_VERSION}.tgz"
           bundle="${chart}.sigstore.json"
           cosign sign-blob "$chart" --bundle "$bundle" --yes
           cosign verify-blob "$chart" --bundle "$bundle" \
@@ -469,13 +480,13 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
-          chart="release-chart/kuberight-${VERSION}.tgz"
+          chart="release-chart/kuberight-${CHART_VERSION}.tgz"
           test -s "$chart"
           printf '%s' "$DOCKERHUB_TOKEN" | helm registry login registry-1.docker.io \
             --username "$DOCKERHUB_USERNAME" --password-stdin
           chart_ref=oci://registry-1.docker.io/mohankrishna999/kuberight
-          if helm pull "$chart_ref" --version "$VERSION" --destination /tmp/kuberight-chart-check 2>/tmp/kuberight-chart-pull.err; then
-            cmp -- "$chart" "/tmp/kuberight-chart-check/kuberight-${VERSION}.tgz"
+          if helm pull "$chart_ref" --version "$CHART_VERSION" --destination /tmp/kuberight-chart-check 2>/tmp/kuberight-chart-pull.err; then
+            cmp -- "$chart" "/tmp/kuberight-chart-check/kuberight-${CHART_VERSION}.tgz"
           elif grep -Eqi 'manifest unknown|name unknown|not found' /tmp/kuberight-chart-pull.err; then
             helm push "$chart" oci://registry-1.docker.io/mohankrishna999
           else
@@ -483,9 +494,9 @@ jobs:
             exit 1
           fi
           helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
-            --version "$VERSION" | grep -Fx "version: $VERSION"
+            --version "$CHART_VERSION" | grep -Fx "version: $CHART_VERSION"
           helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
-            --version "$VERSION" | grep -Fx "appVersion: $VERSION"
+            --version "$CHART_VERSION" | grep -Fx "appVersion: $VERSION"
           helm registry logout registry-1.docker.io
       - name: Create or complete GitHub release
         uses: softprops/action-gh-release@e598afbe1493e6b1bafb1f389cabb956eab91231 # v3.0.3
@@ -499,9 +510,9 @@ jobs:
             kuberight-linux-amd64.spdx.json
             kuberight-linux-arm64.spdx.json
             release-digests.txt
-            release-chart/kuberight-${{ needs.version.outputs.version }}.tgz
-            release-chart/kuberight-${{ needs.version.outputs.version }}.tgz.sha256
-            release-chart/kuberight-${{ needs.version.outputs.version }}.tgz.sigstore.json
+            release-chart/kuberight-${{ needs.version.outputs.chart_version }}.tgz
+            release-chart/kuberight-${{ needs.version.outputs.chart_version }}.tgz.sha256
+            release-chart/kuberight-${{ needs.version.outputs.chart_version }}.tgz.sigstore.json
             kuberight-trivy-linux-amd64.json
             kuberight-trivy-linux-arm64.json
             grype-amd64.json
