@@ -122,7 +122,7 @@ type forecastRequestBody struct {
 	Resource  string `json:"resource"`
 	Horizon   int    `json:"horizon,omitempty"`
 	Window    string `json:"window,omitempty"`
-	// Step is "15m", "1h" (the default), or "24h" for long horizons.
+	// Step is "5m", "15m", "1h" (the default), or "24h" for long horizons.
 	Step            string  `json:"step,omitempty"`
 	ConfidenceLevel float64 `json:"confidenceLevel,omitempty"`
 }
@@ -157,6 +157,8 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	case "": // Use the configured step only when the caller omitted it.
 	case "1h":
 		step = time.Hour
+	case "5m":
+		step = 5 * time.Minute
 	case "15m":
 		step = 15 * time.Minute
 	case "24h":
@@ -165,8 +167,14 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 		step, maximumHorizon = 24*time.Hour, 90
 		defaultWindow = time.Duration(max(48, 2*request.Horizon)) * 24 * time.Hour
 	default:
-		respondError(w, r, http.StatusBadRequest, "invalid_request", "step must be 1h or 24h, or 15m for short horizons")
+		respondError(w, r, http.StatusBadRequest, "invalid_request", "step must be 1h or 24h, or 5m or 15m for short horizons")
 		return
+	}
+	if step == 5*time.Minute {
+		// A day at five-minute resolution spans 288 complete buckets.
+		maximumHorizon = 288
+	} else if step == 24*time.Hour {
+		maximumHorizon = 90
 	}
 	if request.Horizon < 1 || request.Horizon > maximumHorizon {
 		respondError(w, r, http.StatusBadRequest, "invalid_request", fmt.Sprintf("horizon must be between 1 and %d steps of %s", maximumHorizon, step))
@@ -195,17 +203,23 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	// so a same-name predecessor's usage never shapes them. Pod-name history
 	// is only used by providers that cannot resolve workload identity.
 	var spec *WorkloadSpec
-	if resolver, ok := server.provider.(WorkloadResolver); ok && server.provider != nil {
-		if resolved, resolveErr := resolver.Workload(r.Context(), subject.Namespace, subject.Kind, subject.Workload); resolveErr == nil {
-			if _, found := resolved.Container(subject.Container); found {
-				spec = &resolved
-			}
+	if _, ok := server.provider.(WorkloadResolver); ok {
+		resolved, _, found := server.resolveWorkload(w, r, subject)
+		if !found {
+			return
 		}
+		spec = &resolved
 	}
-	queryWindow := usage.Window{Duration: window, Step: step, End: server.now().UTC().Truncate(time.Second)}
+	// Anchor buckets to UTC boundaries, independent of HTTP request timing.
+	queryWindow := usage.Window{Duration: window, Step: step, End: server.now().UTC().Truncate(step)}
 	attribution := "pod-name"
 	var history usage.History
-	if exact, ok := server.usage.(attributedUsageSource); ok && spec != nil && spec.MetricIdentity != nil {
+	if spec != nil && spec.MetricIdentity != nil {
+		exact, ok := server.usage.(attributedUsageSource)
+		if !ok {
+			server.usageFailure(w, r, usage.ErrAttributionIncomplete)
+			return
+		}
 		attribution = "workload-uid"
 		history, err = exact.HistoryForIdentity(r.Context(), subject, spec.MetricIdentity.ForContainer(subject.Container), queryWindow)
 	} else {
@@ -224,10 +238,18 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	if request.Resource == "memory" {
 		series, scale = history.Memory, 1
 	}
+	evidence, planErr := forecastEvidenceFor(queryWindow, series.Points, request.Horizon, request.ConfidenceLevel)
+	if planErr != nil {
+		respondError(w, r, http.StatusBadRequest, "invalid_request", planErr.Error())
+		return
+	}
 	if len(series.Points) < minimumForecastInput || len(series.Points) < request.Horizon {
-		respondError(w, r, http.StatusUnprocessableEntity, "insufficient_history", fmt.Sprintf(
-			"collecting history: %d samples of %s exist, and a %d-step forecast needs at least %d; widen the window, wait for more history, or check Prometheus retention",
-			len(series.Points), step, request.Horizon, max(minimumForecastInput, request.Horizon)))
+		message := fmt.Sprintf(
+			"collecting history: %d samples of %s exist, and a %d-step forecast needs at least %d; widen the window, wait for more history, or check Prometheus retention. Model selection needs %d contiguous samples plus %d later observations for independent scoring.",
+			len(series.Points), step, request.Horizon, max(minimumForecastInput, request.Horizon), evidence.MinimumSelectionSamples, request.Horizon)
+		respondJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error": ErrorBody{Code: "insufficient_history", Message: message, RequestID: requestIDFromContext(r.Context())}, "evidence": evidence,
+		})
 		return
 	}
 	if len(series.Points) > maximumForecastInput {
@@ -274,6 +296,9 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	warning := "Forecasts are experimental and advisory. They never change recommendations or workloads."
+	if evidence.ContiguousPoints < evidence.MinimumSelectionSamples {
+		warning += " Recent uninterrupted observations are insufficient for independent model selection."
+	}
 	if response.Warning != "" {
 		warning += " " + response.Warning
 	}
@@ -281,10 +306,10 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	diagnostics.Predictions, diagnostics.ConfidenceIntervals = nil, nil
 	respondJSON(w, http.StatusOK, map[string]any{
 		"subject": subject, "resource": request.Resource, "unit": series.Unit, "step": step.String(),
-		"history": series.Points, "historyQuality": series.Quality, "forecast": points,
+		"history": series.Points, "historyQuality": series.Quality, "forecast": points, "evidence": evidence,
 		"confidenceLevel": request.ConfidenceLevel, "diagnostics": diagnostics, "experimental": true,
 		"warning":     warning,
-		"attribution": map[string]any{"mode": attribution, "complete": len(attributionIssues) == 0, "issues": attributionIssues},
+		"attribution": map[string]any{"mode": attribution, "complete": len(attributionIssues) == 0 && (history.ReplicaCoverage == nil || history.ReplicaCoverage.Complete), "issues": attributionIssues},
 	})
 }
 

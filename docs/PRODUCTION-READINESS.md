@@ -2,10 +2,12 @@
 
 ## Accuracy candidate
 
-App `0.1.0-rc.15` and chart `0.1.0-rc.15.1` remain under evaluation.
+App `0.1.0-rc.16` and chart `0.1.0-rc.16.1` remain under evaluation.
 See [measurement safeguards](known-limitations.md#measuring-recommendation-safety). Production approval
 requires representative held-out forecasts, controlled rollout comparisons,
 and the signed release process. Local tests do not establish these results.
+The [local validation command](accuracy-campaign.md) records the build,
+workload identities, release checks, exclusions and independent observations.
 
 
 ## Release candidate update — 2026-12-13

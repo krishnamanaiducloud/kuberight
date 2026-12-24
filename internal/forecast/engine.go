@@ -11,7 +11,7 @@ import (
 
 // EngineVersion identifies the built-in models and selection rules. It
 // changes whenever their output would.
-const EngineVersion = "builtin-2"
+const EngineVersion = "builtin-3"
 
 const (
 	// minimumTraining is the shortest series any validation fold fits on.
@@ -26,7 +26,7 @@ const (
 	// intervalOrigins is how many past origins, at most, supply the errors
 	// that intervals are built from. More errors make the tail quantiles
 	// trustworthy. The newest horizon is reserved for evaluation.
-	intervalOrigins = 14
+	intervalOrigins = 24
 	maximumOrigins  = 10
 	// winsorizeMADs is how far from the median, in robust standard
 	// deviations, a training value may lie before it is clipped for fitting.
@@ -72,19 +72,21 @@ func rejected(format string, values ...any) error {
 // run is one forecast: the chosen model's predictions and intervals and the
 // evidence for that choice.
 type run struct {
-	model        string
-	baseline     string
-	predictions  []float64
-	lower, upper []float64
-	origins      int
-	scores       []candidateScore
-	calibration  *Calibration
-	skill        *float64
-	holdout      *Score
-	fallback     []string
-	daily        int
-	weekly       int
-	clipped      int
+	model                        string
+	baseline                     string
+	predictions                  []float64
+	lower, upper                 []float64
+	origins                      int
+	plan                         HistoryPlan
+	intervalWidth, intervalScore *float64
+	scores                       []candidateScore
+	calibration                  *Calibration
+	skill                        *float64
+	holdout                      *Score
+	fallback                     []string
+	daily                        int
+	weekly                       int
+	clipped                      int
 }
 
 type candidateScore struct {
@@ -136,12 +138,24 @@ func (engine *Engine) Forecast(ctx context.Context, request Request) (Response, 
 		reason = "zero observed demand makes relative error undefined"
 	case result.holdout.Samples < 3:
 		reason = "fewer than three held-out observations"
+	case result.plan.SelectionFolds < validationOrigins:
+		reason = "fewer than three complete model-selection blocks"
+	case !result.calibration.Calibrated:
+		reason = "insufficient independent calibration blocks or tail observations"
+	case result.holdout.MeanIntervalWidth >= 1:
+		reason = "mean interval width reaches the mean observed demand"
+	case math.Abs(result.holdout.Coverage-level) > .050000001:
+		reason = fmt.Sprintf("held-out interval coverage %.1f%% differs from nominal by over five percentage points", 100*result.holdout.Coverage)
 	case *result.holdout.WAPE >= target:
 		reason = fmt.Sprintf("held-out WAPE %.1f%% missed the %.0f%% error target", 100*(*result.holdout.WAPE), 100*target)
 	}
 	if reason != "" {
 		response.Warning += " Insufficient evidence for capacity changes because " + reason + "."
 		response.Confidence = min(response.Confidence, 0.3)
+	} else {
+		// The sizing consumer reads this pointer. A measured coverage alone
+		// must not authorize a forecast whose uncertainty or point error failed.
+		response.Calibration.CalibratedCoverage = &result.holdout.Coverage
 	}
 	if response.FallbackReasons == nil {
 		response.FallbackReasons = []string{}
@@ -150,6 +164,7 @@ func (engine *Engine) Forecast(ctx context.Context, request Request) (Response, 
 		response.ConfidenceIntervals[index] = Interval{Lower: result.lower[index], Upper: result.upper[index]}
 	}
 	response.Validation = mustJSON(map[string]any{
+		"historyPlan": result.plan, "intervalScore": result.intervalScore, "meanAbsoluteIntervalWidth": result.intervalWidth,
 		"method": "rolling-origin", "origins": result.origins, "horizon": request.Horizon,
 		"selectedModel": result.model, "baselineModel": result.baseline, "skill": result.skill, "candidates": result.scores, "holdout": result.holdout,
 	})
@@ -396,39 +411,38 @@ func winsorize(values []float64) ([]float64, int) {
 	return out, clipped
 }
 
-// forecastSeries reserves the latest horizon for final evaluation. All
-// selection scores and interval offsets are frozen before that period.
-// A separate fit through the latest observation serves the next forecast.
+// forecastSeries partitions time before examining data: prefix, selection,
+// calibration, then one evaluation horizon. Incomplete targets stay in their
+// own partitions. Refit the chosen model through the latest observation only
+// after measuring the untouched horizon.
 func forecastSeries(values []float64, h int, interval time.Duration, level float64) run {
-	result := run{daily: period(24*time.Hour, interval), weekly: period(7*24*time.Hour, interval)}
 	n := len(values)
+	plan := historyPlan(n, h, level)
+	result := run{daily: period(24*time.Hour, interval), weekly: period(7*24*time.Hour, interval), plan: plan}
 	holdoutStart := n - h
-	minTrain := max(minimumTraining, h)
-	type fold struct {
-		train  []float64
-		actual []float64
-	}
-	// Cache each fit input once for all candidates. This limits the
-	// number of robust sorts and prevents cross-fold preprocessing.
-	var folds []fold
-	for cut := holdoutStart - h; cut >= minTrain && len(folds) < intervalOrigins; cut -= h {
+	type fold struct{ train, actual []float64 }
+	var selection []fold
+	firstCalibration := plan.TrainingSamples + plan.SelectionFolds*h
+	for cut := plan.TrainingSamples; cut < firstCalibration; cut += h {
 		actual := values[cut : cut+h]
-		if !observed(actual) {
-			continue
+		if observed(actual) {
+			train, _ := winsorize(fillTraining(values[:cut]))
+			selection = append(selection, fold{train, actual})
 		}
-		train, _ := winsorize(fillTraining(values[:cut]))
-		folds = append(folds, fold{train, actual})
 	}
-	result.origins = min(validationOrigins, len(folds))
-	if result.origins == 0 {
+	result.origins = len(selection)
+	result.plan.SelectionFolds = len(selection)
+	result.plan.CalibrationFolds = 0
+	result.plan.EvaluationFolds = 0
+	if len(selection) == 0 {
 		full := fillTraining(values)
 		fit, clipped := winsorize(full)
 		result.clipped = clipped
-		if holdoutStart < minTrain || !observed(values[holdoutStart:]) {
+		if holdoutStart < max(minimumTraining, h) || !observed(values[holdoutStart:]) {
 			return fallbackForecast(result, full, fit, h, level)
 		}
-		// Just one usable origin. A fixed baseline has no tuned model
-		// choice. Its residuals can set widths but cannot test those widths.
+		// With a single evaluation block, a fixed baseline can be scored.
+		// Do not use that block to learn the interval being evaluated.
 		result.baseline = baselineName(holdoutStart, result.daily, result.weekly)
 		result.model = result.baseline
 		fitBaseline := fitNaive
@@ -437,70 +451,98 @@ func forecastSeries(values []float64, h int, interval time.Duration, level float
 			fitBaseline = seasonalNaive(length)
 		}
 		train, _ := winsorize(fillTraining(values[:holdoutStart]))
-		errs := residuals(values[holdoutStart:], fitBaseline(train)(h))
-		low, high := intervalOffsets([][]float64{errs}, h, level)
+		pred := fitBaseline(train)(h)
+		low, high := differenceOffsets(train, h, level, 1)
+		lower, upper := applyOffsets(pred, low, high)
+		evaluateHoldout(&result, values[holdoutStart:], pred, lower, upper, pred, level)
 		result.predictions = clampZero(fitBaseline(fit)(h))
 		result.lower, result.upper = applyOffsets(result.predictions, low, high)
-		result.calibration = &Calibration{Method: "single baseline origin, no independent interval evaluation", NominalCoverage: level, Factor: 1}
+		result.calibration = &Calibration{Method: "fixed baseline without independent calibration", NominalCoverage: level, Factor: 1}
 		return result
 	}
-	oldest := len(folds[result.origins-1].train)
+	oldest := len(selection[0].train)
 	result.baseline = baselineName(oldest, result.daily, result.weekly)
 	var best model
 	bestMAE := math.Inf(1)
-	var errorsByOrigin [][]float64
 	for _, candidate := range candidates(result.daily, result.weekly) {
 		if candidate.minHistory > oldest {
 			continue
 		}
 		var actual, predicted []float64
-		var errors [][]float64
-		for _, f := range folds[:result.origins] {
+		for _, f := range selection {
 			prediction := clampZero(candidate.fit(f.train)(h))
-			errors = append(errors, residuals(f.actual, prediction))
 			actual = append(actual, f.actual...)
 			predicted = append(predicted, prediction...)
 		}
 		metrics := score(actual, predicted, predicted, predicted, predicted)
 		result.scores = append(result.scores, candidateScore{Model: candidate.name, MAE: metrics.MAE, RMSE: metrics.RMSE, WAPE: metrics.WAPE})
 		if best.fit == nil || metrics.MAE < bestMAE {
-			best, bestMAE, errorsByOrigin = candidate, metrics.MAE, errors
+			best, bestMAE = candidate, metrics.MAE
 		}
 	}
 	result.model = best.name
-	for _, f := range folds[result.origins:] {
-		if len(f.train) < best.minHistory {
-			break
+	// Only the already selected model sees these residuals. Each training
+	// prefix is filled and clipped independently of its subsequent targets.
+	var errorsByOrigin [][]float64
+	for cut := firstCalibration; cut < holdoutStart; cut += h {
+		actual := values[cut : cut+h]
+		if !observed(actual) {
+			continue
 		}
-		prediction := clampZero(best.fit(f.train)(h))
-		errorsByOrigin = append(errorsByOrigin, residuals(f.actual, prediction))
+		train, _ := winsorize(fillTraining(values[:cut]))
+		errorsByOrigin = append(errorsByOrigin, residuals(actual, clampZero(best.fit(train)(h))))
 	}
-	low, high := intervalOffsets(errorsByOrigin, h, level)
-	result.calibration = &Calibration{Method: fmt.Sprintf("conformal quantiles from %d origins before the evaluation horizon", len(errorsByOrigin)), NominalCoverage: level, Factor: 1}
+	result.plan.CalibrationFolds = len(errorsByOrigin)
+	// Do not promote a partially observed plan to capacity evidence just
+	// because its remaining residuals happen to support the requested rank.
+	qualified := len(selection) == validationOrigins && len(errorsByOrigin) == plan.CalibrationFolds &&
+		len(errorsByOrigin) >= minimumCalibrationFolds && supportedTails(len(errorsByOrigin)*h, level)
+	var low, high []float64
+	method := "training differences only, insufficient disjoint calibration blocks"
+	if qualified {
+		low, high = intervalOffsets(errorsByOrigin, h, level)
+		method = fmt.Sprintf("lead-time quantiles from %d disjoint origins after model selection", len(errorsByOrigin))
+	} else {
+		low, high = differenceOffsets(selection[0].train, h, level, 1)
+	}
+	result.calibration = &Calibration{Method: method, NominalCoverage: level, Factor: 1}
 	if actual := values[holdoutStart:]; observed(actual) {
 		train := fillTraining(values[:holdoutStart])
 		fit, _ := winsorize(train)
 		prediction := clampZero(best.fit(fit)(h))
 		lower, upper := applyOffsets(prediction, low, high)
-		// Match the reference reported in validation even when the
-		// newest prefix would qualify for a longer seasonal baseline.
 		reference := fitNaive(train)(h)
 		if result.baseline != "naive" {
 			reference = baselineFor(train, result.daily, result.weekly)(h)
 		}
-		evaluation := score(actual, prediction, lower, upper, reference)
-		result.holdout = &evaluation
-		result.skill = evaluation.Skill
+		evaluateHoldout(&result, actual, prediction, lower, upper, reference, level)
 		result.calibration.EvaluationSamples = len(actual)
-		result.calibration.HeldOutCoverage = &evaluation.Coverage
-		result.calibration.CalibratedCoverage = &evaluation.Coverage
-		result.calibration.Calibrated = true
+		result.calibration.HeldOutCoverage = &result.holdout.Coverage
+		result.calibration.Calibrated = qualified
 	}
 	fit, clipped := winsorize(fillTraining(values))
 	result.clipped = clipped
 	result.predictions = clampZero(best.fit(fit)(h))
 	result.lower, result.upper = applyOffsets(result.predictions, low, high)
 	return result
+}
+
+func evaluateHoldout(result *run, actual, predicted, lower, upper, reference []float64, level float64) {
+	evaluation := score(actual, predicted, lower, upper, reference)
+	result.holdout = &evaluation
+	result.skill = evaluation.Skill
+	result.plan.EvaluationFolds = 1
+	// Proper interval score penalizes wide intervals and charges 2/alpha
+	// times the distance of a miss, in the units of the input series.
+	var width, miss float64
+	for i, y := range actual {
+		width += upper[i] - lower[i]
+		miss += math.Max(0, math.Max(lower[i]-y, y-upper[i]))
+	}
+	absWidth := width / float64(len(actual))
+	intervalScore := (width + 2*miss/(1-level)) / float64(len(actual))
+	result.intervalWidth = &absWidth
+	result.intervalScore = &intervalScore
 }
 
 func residuals(actual, prediction []float64) []float64 {
@@ -517,25 +559,30 @@ func fallbackForecast(result run, values, fitValues []float64, h int, level floa
 	n := len(values)
 	result.baseline = baselineName(n, result.daily, result.weekly)
 	result.model = result.baseline
-	result.fallback = []string{fmt.Sprintf("%d samples are too few to validate any model against a %d-step horizon; a %s forecast with unmeasured accuracy is shown", n, h, result.model)}
+	result.fallback = []string{fmt.Sprintf("no complete evaluation block for a %d-step horizon in %d samples. The %s forecast has unmeasured accuracy", h, n, result.model)}
 	result.predictions = clampZero(baselineFor(fitValues, result.daily, result.weekly)(h))
 	lag := 1
 	if _, length := season(result.daily, result.weekly); result.model != "naive" {
 		lag = length
 	}
-	differences := make([]float64, 0, n-lag)
-	for index := lag; index < n; index++ {
-		differences = append(differences, math.Abs(values[index]-values[index-lag]))
+	low, high := differenceOffsets(values, h, level, lag)
+	result.lower, result.upper = applyOffsets(result.predictions, low, high)
+	result.calibration = &Calibration{Method: fmt.Sprintf("%d-step training differences, unvalidated", lag), NominalCoverage: level, Factor: 1}
+	return result
+}
+
+func differenceOffsets(values []float64, h int, level float64, lag int) (low, high []float64) {
+	differences := make([]float64, 0, len(values)-lag)
+	for i := lag; i < len(values); i++ {
+		differences = append(differences, math.Abs(values[i]-values[i-lag]))
 	}
 	spread := quantile(differences, level)
-	result.lower, result.upper = make([]float64, h), make([]float64, h)
-	for step := range h {
-		width := spread * math.Sqrt(float64(step/lag+1))
-		result.lower[step] = math.Max(0, result.predictions[step]-width)
-		result.upper[step] = result.predictions[step] + width
+	low, high = make([]float64, h), make([]float64, h)
+	for k := range h {
+		width := spread * math.Sqrt(float64(k/lag+1))
+		low[k], high[k] = -width, width
 	}
-	result.calibration = &Calibration{Method: "one-step differences, not validated", NominalCoverage: level, Factor: 1}
-	return result
+	return low, high
 }
 
 // intervalOffsets turns past forecast errors into lower and upper offsets
@@ -546,6 +593,13 @@ func fallbackForecast(result run, values, fitValues []float64, h int, level floa
 // interpolated quantiles that cover less when errors are few.
 func intervalOffsets(errorsByOrigin [][]float64, h int, level float64) (low, high []float64) {
 	buckets := min(4, h)
+	// A single residual in either tail makes a per-lead quantile close
+	// to an extreme. Split the horizon only when even the shortest bin
+	// expects five misses in each tail. The finite-rank check still
+	// applies to the pooled cohort when it is too small to subdivide.
+	for buckets > 1 && float64((h/buckets)*len(errorsByOrigin))*(1-level) < 10 {
+		buckets--
+	}
 	low, high = make([]float64, h), make([]float64, h)
 	widestLow, widestHigh := 0.0, 0.0
 	for bucket := range buckets {
@@ -627,6 +681,7 @@ func score(actual, predicted, lower, upper, baseline []float64) Score {
 		}
 	}
 	result := Score{
+		Totals:  ErrorTotals{Demand: absoluteActual, AbsoluteError: absolute, BaselineAbsoluteError: baselineAbsolute},
 		Samples: len(actual), MAE: round(absolute/n, 9), RMSE: round(math.Sqrt(squared/n), 9), SMAPE: round(smape/n, 6),
 		Coverage: round(inside/n, 6), MeanIntervalWidth: round(width/n/math.Max(absoluteActual/n, 1e-12), 6), BaselineMAE: round(baselineAbsolute/n, 9),
 	}

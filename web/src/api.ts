@@ -433,6 +433,19 @@ export type HistoryResponse = {
 }
 
 export type ForecastResponse = {
+  evidence?: {
+    observedPoints: number
+    expectedPoints: number
+    missingSlots: number
+    contiguousPoints: number
+    minimumSelectionSamples: number
+    minimumCalibrationSamples: number
+    selectionFolds: number
+    calibrationFolds: number
+    evaluationFolds: number
+    firstSelectionScore?: string
+    firstCalibratedScore?: string
+  }
   resource: 'cpu' | 'memory'
   unit: 'millicores' | 'bytes'
   step: string

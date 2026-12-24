@@ -14,7 +14,7 @@ action.
 
 ## Candidate versions
 
-This source packages chart `0.1.0-rc.15.1` for app `0.1.0-rc.15`.
+This source packages chart `0.1.0-rc.16.1` for app `0.1.0-rc.16`.
 For local validation, load the candidate image into the isolated cluster and
 override `image.repository` and `image.digest` with the verified image.
 Do not use the older public image to evaluate the candidate chart.

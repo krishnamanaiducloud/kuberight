@@ -23,6 +23,7 @@ func candidates(daily, weekly int) []model {
 	models := []model{
 		{name: "naive", minHistory: 1, fit: fitNaive},
 		{name: "moving_mean_24", minHistory: 24, fit: fitMovingMean},
+		{name: "moving_median_24", minHistory: 24, fit: fitMovingMedian},
 	}
 	if daily >= 2 {
 		models = append(models,
@@ -52,6 +53,12 @@ func candidates(daily, weekly int) []model {
 // fitMovingMean offers a low-variance baseline for steady workloads.
 func fitMovingMean(train []float64) predictor {
 	level := mean(train[len(train)-24:])
+	return func(h int) []float64 { return repeat(level, h) }
+}
+
+// fitMovingMedian resists sparse high outliers on otherwise stationary demand.
+func fitMovingMedian(train []float64) predictor {
+	level := median(train[len(train)-24:])
 	return func(h int) []float64 { return repeat(level, h) }
 }
 

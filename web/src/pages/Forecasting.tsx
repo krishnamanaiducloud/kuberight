@@ -15,6 +15,7 @@ const horizons = [
   { label: '15 minutes', horizon: 1, step: '15m' }, { label: '30 minutes', horizon: 2, step: '15m' },
   { label: '1 hour', horizon: 1, step: '1h' },
   { label: '6 hours', horizon: 6, step: '1h' }, { label: '12 hours', horizon: 12, step: '1h' },
+  ...[6, 12, 24].map((hours) => ({ label: `${hours} hours (5 min steps)`, horizon: hours * 12, step: '5m' })),
   defaultHorizon, { label: '48 hours', horizon: 48, step: '1h' },
   { label: '72 hours', horizon: 72, step: '1h' }, { label: '7 days', horizon: 168, step: '1h' },
   { label: '30 days', horizon: 30, step: '24h' }, { label: '90 days', horizon: 90, step: '24h' },
@@ -63,7 +64,7 @@ export function Forecasting({ title, description }: { title: string; description
         </CardContent>
       </Card>
       {mutation.error && <Alert severity="error" sx={{ mb: 2 }}>{mutation.error instanceof ApiError ? mutation.error.message : 'The forecast could not be produced.'}</Alert>}
-      {!result && !mutation.error && <Alert severity="info">Short forecasts use 15-minute observations. Hourly forecasts reach a week. Daily forecasts require at least 48 days of history. KubeRight holds out recent observations when evaluating forecasts. Forecasts are advisory and never change recommendations or workloads.</Alert>}
+      {!result && !mutation.error && <Alert severity="info">Choose five-minute steps to examine shorter changes over 6, 12 or 24 hours. Hourly forecasts reach a week. Daily forecasts require at least 48 days of history. KubeRight holds out recent observations when evaluating forecasts. Forecasts are advisory and never change recommendations or workloads.</Alert>}
       {result && (
         <Stack sx={{ gap: 2 }}>
           <Card>
@@ -82,6 +83,21 @@ export function Forecasting({ title, description }: { title: string; description
                   : `Held-out WAPE ${(holdout.wape * 100).toFixed(1)}% over ${holdout.samples} observations`}.
                 {' '}Confidence describes the strength of the evidence. WAPE measures error relative to total observed usage.
               </Typography>
+              {result.evidence && (
+                <Alert severity={result.evidence.minimumCalibrationSamples > 0 && result.evidence.contiguousPoints >= result.evidence.minimumCalibrationSamples ? 'info' : 'warning'} sx={{ mb: 2 }}>
+                  {result.evidence.observedPoints} of {result.evidence.expectedPoints} observations present, {result.evidence.missingSlots} missing.
+                  {' '}The latest uninterrupted history has {result.evidence.contiguousPoints} observations.
+                  {' '}It can support {result.evidence.selectionFolds} selection, {result.evidence.calibrationFolds} calibration and {result.evidence.evaluationFolds} evaluation periods.
+                  {(!result.evidence.minimumCalibrationSamples || result.evidence.contiguousPoints < result.evidence.minimumCalibrationSamples) && (
+                    <Typography variant="body2">
+                      The recent history cannot establish interval calibration.
+                      {result.evidence.firstCalibratedScore
+                        ? ` With continuous data, the earliest independent check is ${new Date(result.evidence.firstCalibratedScore).toUTCString()}.`
+                        : ' This history window cannot fit an independent calibration check.'}
+                    </Typography>
+                  )}
+                </Alert>
+              )}
               <LineChart
                 title={result.resource === 'cpu' ? 'CPU' : 'Memory'}
                 series={[
@@ -99,7 +115,7 @@ export function Forecasting({ title, description }: { title: string; description
               <strong>Why a fallback was used:</strong> {result.diagnostics.fallbackReasons.join('; ')}
             </Alert>
           )}
-          <Typography variant="caption" color="text.secondary">{result.warning} {Math.round(result.confidenceLevel * 100)}% interval. Model version {result.diagnostics.modelVersion}.</Typography>
+          <Typography variant="caption" color="text.secondary">{result.warning} Nominal interval target {Math.round(result.confidenceLevel * 100)}%. Model version {result.diagnostics.modelVersion}.</Typography>
         </Stack>
       )}
     </Box>

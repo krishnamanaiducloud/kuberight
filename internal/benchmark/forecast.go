@@ -46,8 +46,16 @@ type ForecastSummary struct {
 	MedianSkill float64 `json:"medianSkill"`
 	// MedianWAPE and MedianBaselineWAPE compare total absolute error with
 	// total usage, for the engine and for seasonal naive.
-	MedianWAPE         float64 `json:"medianWape"`
-	MedianBaselineWAPE float64 `json:"medianBaselineWape"`
+	MedianWAPE         *float64 `json:"medianWape"`
+	MedianBaselineWAPE *float64 `json:"medianBaselineWape"`
+	// Each case is one workload across its scored origins. Zero-demand
+	// cases have no WAPE, but their errors still count towards pooled WAPE.
+	WAPECases            int      `json:"wapeCases"`
+	UndefinedWAPECases   int      `json:"undefinedWapeCases"`
+	MeanCaseWAPE         *float64 `json:"meanCaseWape"`
+	PooledWAPE           *float64 `json:"pooledWape"`
+	MeanCaseBaselineWAPE *float64 `json:"meanCaseBaselineWape"`
+	PooledBaselineWAPE   *float64 `json:"pooledBaselineWape"`
 	// Models counts which model the engine chose at each origin.
 	Models map[string]int `json:"models"`
 }
@@ -63,6 +71,9 @@ type ForecastTraceReport struct {
 // each training fold and reject any gap in a scored horizon.
 func hourly(values []float64) ([]float64, []time.Time, bool) {
 	per := 3600 / stepSeconds
+	if len(values)%per != 0 {
+		return nil, nil, false
+	}
 	hours := len(values) / per
 	var samples []float64
 	var stamps []time.Time
@@ -75,7 +86,7 @@ func hourly(values []float64) ([]float64, []time.Time, bool) {
 				count++
 			}
 		}
-		if count*2 < per {
+		if count != per {
 			gap++
 			if hour == 0 || hour == hours-1 || gap > 3 {
 				return nil, nil, false
@@ -90,10 +101,11 @@ func hourly(values []float64) ([]float64, []time.Time, bool) {
 }
 
 type forecastOutcome struct {
-	ok                    bool
-	coverage              float64
-	skill, wape, baseline *float64
-	models                []string
+	ok       bool
+	coverage float64
+	skill    *float64
+	totals   forecast.ErrorTotals
+	models   []string
 }
 
 // RunForecastTraces backtests the built-in engine on each sampled workload's
@@ -107,10 +119,11 @@ func RunForecastTraces(series []TraceSeries, config ForecastTraceConfig) Forecas
 	report := ForecastTraceReport{Methodology: map[string]any{
 		"engine":     forecast.EngineVersion,
 		"workloads":  fmt.Sprintf("%d drawn at random (seed %d) from %d", len(order), config.Seed, len(series)),
-		"series":     "hourly means of the five-minute samples; at least half the samples required per hour. Training gaps up to 3 hours are filled per fold. Missing evaluation hours skip the resource",
+		"series":     "hourly means require all twelve five-minute samples. Training gaps up to 3 hours are filled per fold. Missing evaluation hours and partial trailing buckets skip the resource",
 		"backtest":   fmt.Sprintf("%d rolling origins of %d hours; each forecast sees only earlier hours and selects its model the same way live forecasts do", config.Origins, config.Horizon),
 		"interval":   fmt.Sprintf("%.0f%% prediction interval", config.Level*100),
 		"baseline":   "seasonal naive: the same hour one day earlier",
+		"wape":       "One case per workload across all origins. Case statistics omit zero-demand cases. Pooled WAPE includes every absolute error. Undefined ratios are null.",
 		"confidence": fmt.Sprintf("95%% percentile bootstrap over workloads, %d resamples", config.BootstrapSamples),
 	}}
 	engine := forecast.NewEngine(runtime.GOMAXPROCS(0))
@@ -138,11 +151,7 @@ func RunForecastTraces(series []TraceSeries, config ForecastTraceConfig) Forecas
 					if err != nil {
 						continue
 					}
-					outcome := forecastOutcome{ok: true, coverage: response.Overall.Coverage, skill: response.Overall.Skill, wape: response.Overall.WAPE}
-					if overall := response.Overall; overall.WAPE != nil && overall.MAE > 0 {
-						baseline := *overall.WAPE * overall.BaselineMAE / overall.MAE
-						outcome.baseline = &baseline
-					}
+					outcome := forecastOutcome{ok: true, coverage: response.Overall.Coverage, skill: response.Overall.Skill, totals: response.Overall.Totals}
 					for _, origin := range response.Origins {
 						outcome.models = append(outcome.models, origin.Model)
 					}
@@ -164,6 +173,7 @@ func summarizeForecasts(resource string, outcomes []forecastOutcome, config Fore
 	summary := ForecastSummary{Resource: resource, Models: map[string]int{}}
 	var scored []forecastOutcome
 	var skills, wapes, baselines []float64
+	var pooled forecast.ErrorTotals
 	for _, outcome := range outcomes {
 		if !outcome.ok {
 			summary.Skipped++
@@ -176,8 +186,15 @@ func summarizeForecasts(resource string, outcomes []forecastOutcome, config Fore
 		if outcome.skill != nil {
 			skills = append(skills, *outcome.skill)
 		}
-		if outcome.wape != nil && outcome.baseline != nil {
-			wapes, baselines = append(wapes, *outcome.wape), append(baselines, *outcome.baseline)
+		t := outcome.totals
+		pooled.Demand += t.Demand
+		pooled.AbsoluteError += t.AbsoluteError
+		pooled.BaselineAbsoluteError += t.BaselineAbsoluteError
+		if t.Demand > 0 {
+			wapes = append(wapes, t.AbsoluteError/t.Demand)
+			baselines = append(baselines, t.BaselineAbsoluteError/t.Demand)
+		} else {
+			summary.UndefinedWAPECases++
 		}
 	}
 	summary.Workloads = len(scored)
@@ -225,7 +242,21 @@ func summarizeForecasts(resource string, outcomes []forecastOutcome, config Fore
 	summary.Coverage, summary.CoverageCI = round(coverage(scored)), interval(coverage)
 	summary.WinRate, summary.WinRateCI = round(winRate(scored)), interval(winRate)
 	summary.MedianSkill = round(medianOf(skills))
-	summary.MedianWAPE, summary.MedianBaselineWAPE = round(medianOf(wapes)), round(medianOf(baselines))
+	summary.WAPECases = len(wapes)
+	if len(wapes) > 0 {
+		// Never reconstruct the baseline ratio through the candidate's MAE.
+		// That division loses perfect forecasts and magnifies rounding errors.
+		meanRatio := func(values []float64) *float64 {
+			total := 0.0
+			for _, v := range values {
+				total += v
+			}
+			return new(total / float64(len(values)))
+		}
+		summary.MedianWAPE, summary.MedianBaselineWAPE = new(medianOf(wapes)), new(medianOf(baselines))
+		summary.MeanCaseWAPE, summary.MeanCaseBaselineWAPE = meanRatio(wapes), meanRatio(baselines)
+		summary.PooledWAPE, summary.PooledBaselineWAPE = new(pooled.AbsoluteError/pooled.Demand), new(pooled.BaselineAbsoluteError/pooled.Demand)
+	}
 	return summary
 }
 

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"sort"
@@ -124,7 +125,13 @@ func (server *apiServer) demandForecast(ctx context.Context, history usage.Histo
 	if server.forecaster == nil {
 		return nil, ""
 	}
-	horizon := min(168, max(1, horizonDays*24))
+	// A shorter forecast can still change the optimizer's safety margin
+	// even without calibrated coverage. Keep the full requested trend policy
+	// and omit the optional forecast when it exceeds the hourly API limit.
+	if horizonDays > 7 {
+		return nil, fmt.Sprintf("the requested %d-day demand forecast exceeds the hourly limit of seven days. Sizing used history and trends only", horizonDays)
+	}
+	horizon := max(1, horizonDays*24)
 	cpu, cpuTimes := hourlyPeaks(history.CPU, 0.001)
 	memory, memoryTimes := hourlyPeaks(history.Memory, 1)
 	cpuSeriesID := forecastSeriesID(spec, container, "cpu")
@@ -207,6 +214,17 @@ type ForecastEvaluation struct {
 	Points          []ForecastPoint           `json:"points,omitempty"`
 }
 
+// Scale absolute errors only. Ratios, skill, and relative widths are unitless.
+func millicoreScore(score forecast.Score) forecast.Score {
+	score.MAE *= 1000
+	score.RMSE *= 1000
+	score.BaselineMAE *= 1000
+	score.Totals.Demand *= 1000
+	score.Totals.AbsoluteError *= 1000
+	score.Totals.BaselineAbsoluteError *= 1000
+	return score
+}
+
 // forecastEvaluation replays the CPU history: forecasts made from past
 // origins are compared with the usage that followed.
 func (server *apiServer) forecastEvaluation(ctx context.Context, subject usage.Subject, end time.Time) ForecastEvaluation {
@@ -214,7 +232,7 @@ func (server *apiServer) forecastEvaluation(ctx context.Context, subject usage.S
 	if server.forecaster == nil || !ok {
 		return ForecastEvaluation{Reason: "forecasting is not configured"}
 	}
-	history, err := server.usage.History(ctx, subject, usage.Window{Duration: server.config.ForecastWindow, Step: time.Hour, End: end})
+	history, err := server.usage.History(ctx, subject, usage.Window{Duration: server.config.ForecastWindow, Step: time.Hour, End: end.UTC().Truncate(time.Hour)})
 	if err != nil {
 		return ForecastEvaluation{Reason: "CPU history for the forecast evaluation could not be read"}
 	}
@@ -223,28 +241,40 @@ func (server *apiServer) forecastEvaluation(ctx context.Context, subject usage.S
 	if len(cpu) < needed {
 		return ForecastEvaluation{Reason: "the forecast evaluation needs at least " + time.Duration(needed*int(time.Hour)).String() + " of hourly CPU history"}
 	}
+	// A target gap must never be hidden by pulling an older hour forward.
+	const scoredHours = backtestHorizon * backtestOrigins
+	if times[len(times)-1].Sub(times[len(times)-scoredHours]) != (scoredHours-1)*time.Hour {
+		return ForecastEvaluation{Reason: "the forecast evaluation has missing hourly CPU observations in the scored period"}
+	}
 	response, err := replayer.Backtest(ctx, forecast.BacktestRequest{
-		Samples: cpu, Horizon: backtestHorizon, Origins: backtestOrigins, IntervalSeconds: 3600, Resource: "cpu", ConfidenceLevel: forecastIntervalLevel,
+		Samples: cpu, Timestamps: times, Horizon: backtestHorizon, Origins: backtestOrigins, IntervalSeconds: 3600, Resource: "cpu", ConfidenceLevel: forecastIntervalLevel,
 	})
 	if err != nil {
 		return ForecastEvaluation{Reason: "the forecast evaluation failed: " + forecastFailure(err)}
 	}
+	if len(response.Origins) != backtestOrigins || len(response.Points) != backtestHorizon {
+		return ForecastEvaluation{Reason: "the forecast evaluation returned an incomplete set of origins or observations"}
+	}
+	overall := millicoreScore(response.Overall)
 	evaluation := ForecastEvaluation{
 		Available: true, Resource: "cpu", Unit: "millicores", NominalCoverage: response.NominalCoverage,
-		Calibrated: len(response.Origins) > 0, Origins: response.Origins,
+		Calibrated: true, Overall: &overall,
 	}
-	overall := response.Overall
-	overall.MAE, overall.RMSE, overall.BaselineMAE = overall.MAE*1000, overall.RMSE*1000, overall.BaselineMAE*1000
-	evaluation.Overall = &overall
 	for _, origin := range response.Origins {
 		evaluation.Calibrated = evaluation.Calibrated && origin.Calibrated
+		origin.Score = millicoreScore(origin.Score)
+		evaluation.Origins = append(evaluation.Origins, origin)
 	}
-	for _, point := range response.Points {
-		if point.Index < 0 || point.Index >= len(times) {
-			continue
+	// Backtest indices refer to the engine grid. A short gap expands that
+	// grid, while a long gap drops its prefix. Only the last observed horizon
+	// maps directly to the final backtest origin.
+	start := response.Origins[len(response.Origins)-1].OriginIndex
+	for step, point := range response.Points {
+		if point.Index != start+step {
+			return ForecastEvaluation{Reason: "the forecast evaluation returned misaligned observations"}
 		}
 		evaluation.Points = append(evaluation.Points, ForecastPoint{
-			Timestamp: times[point.Index], Actual: point.Actual * 1000, Predicted: point.Predicted * 1000,
+			Timestamp: times[len(times)-backtestHorizon+step], Actual: point.Actual * 1000, Predicted: point.Predicted * 1000,
 			Lower: point.Lower * 1000, Upper: point.Upper * 1000, Baseline: point.Baseline * 1000,
 		})
 	}

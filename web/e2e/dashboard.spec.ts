@@ -443,6 +443,8 @@ test('forecasts the selected resource for a workload container and horizon', asy
       history: [{ timestamp: '2026-11-03T13:00:00Z', value: 64 }, { timestamp: '2026-11-03T14:00:00Z', value: 72 }],
       forecast: [{ timestamp: '2026-11-03T15:00:00Z', value: 80, lower: 70, upper: 90 }],
       confidenceLevel: 0.95, warning: 'Advisory forecast.',
+      evidence: { observedPoints: 2, expectedPoints: 336, missingSlots: 334, contiguousPoints: 2,
+        minimumSelectionSamples: 216, minimumCalibrationSamples: 576, selectionFolds: 0, calibrationFolds: 0, evaluationFolds: 0 },
       diagnostics: { model: 'fixture-model', modelVersion: 'test', fallbackUsed: false, fallbackReasons: [], confidence: 0.9, warning: '' },
     } })
   })
@@ -466,7 +468,9 @@ test('forecasts the selected resource for a workload container and horizon', asy
   expect(submitted).toMatchObject({ namespace: 'shop', kind: 'Deployment', workload: 'checkout', container: 'sidecar', resource: 'memory', horizon: 72, step: '1h' })
   await expect(page.getByRole('heading', { name: 'Memory forecast' })).toBeVisible()
   await expect(page.getByText('Model: fixture-model')).toBeVisible()
-  for (const [label, horizon, step] of [['15 minutes', 1, '15m'], ['30 minutes', 2, '15m'], ['1 hour', 1, '1h']] as const) {
+  await expect(page.getByText(/The recent history cannot establish interval calibration/)).toBeVisible()
+  await expect(page.getByText(/334 missing/)).toBeVisible()
+  for (const [label, horizon, step] of [['6 hours (5 min steps)', 72, '5m'], ['12 hours (5 min steps)', 144, '5m'], ['24 hours (5 min steps)', 288, '5m'], ['15 minutes', 1, '15m'], ['30 minutes', 2, '15m'], ['1 hour', 1, '1h']] as const) {
     await page.getByRole('combobox', { name: 'Horizon' }).click()
     await page.getByRole('option', { name: label, exact: true }).click()
     await forecast.click()

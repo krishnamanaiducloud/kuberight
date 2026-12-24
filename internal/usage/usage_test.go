@@ -147,7 +147,7 @@ func TestEventsDistinguishUnknownFromZero(t *testing.T) {
 		return series(2.6), nil
 	}}
 	events, err = NewSource(present).Events(context.Background(), subject, Window{Duration: 24 * time.Hour})
-	if err != nil || !events.Available || !events.OOMAvailable || events.Restarts != 3 || events.OOMKills != 1 || !events.ThrottlingAvailable || events.ThrottlingRatio != 0.08 {
+	if err != nil || !events.Available || events.OOMAvailable || events.Restarts != 3 || events.OOMKills != 1 || !events.ThrottlingAvailable || events.ThrottlingRatio != 0.08 {
 		t.Fatalf("events=%#v err=%v", events, err)
 	}
 	if !strings.Contains(strings.Join(present.expressions, "\n"), "kube_pod_container_status_last_terminated_timestamp") {

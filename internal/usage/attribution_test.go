@@ -713,16 +713,19 @@ func TestEventCoverageRequiresMeasuredValuesForEveryReplica(t *testing.T) {
 		"positive OOM classifies restart": {map[*promRequest]metrics.RangeResult{
 			requests.restartsMax: both(1), requests.termination: one(first, 1), requests.oom: one(second, 1),
 		}, true, true, true},
-		"missing numerator":               {map[*promRequest]metrics.RangeResult{requests.throttledSum: one(first, 0)}, true, true, false},
-		"missing denominator":             {map[*promRequest]metrics.RangeResult{requests.periodsSum: one(first, 100)}, true, true, false},
-		"zero denominator":                {map[*promRequest]metrics.RangeResult{requests.periodsSum: both(0)}, true, true, false},
-		"missing peak":                    {map[*promRequest]metrics.RangeResult{requests.peak: one(first, 0)}, true, true, false},
-		"missing interval maximum":        {map[*promRequest]metrics.RangeResult{requests.cfsMax: one(first, 0)}, true, true, false},
-		"missing running evidence":        {map[*promRequest]metrics.RangeResult{requests.running: one(first, 12)}, true, true, false},
-		"missing CFS observations":        {map[*promRequest]metrics.RangeResult{requests.cfsCount: one(first, 12)}, true, true, false},
-		"partial CFS observations":        {map[*promRequest]metrics.RangeResult{requests.cfsCount: both(11)}, true, true, false},
-		"mismatched CFS scrapes":          {map[*promRequest]metrics.RangeResult{requests.cfsGaps: one(first, 1)}, true, true, false},
-		"historical UID with no counters": {map[*promRequest]metrics.RangeResult{requests.created: one(replaced, float64(identity.CreatedAt.Unix()))}, false, false, false},
+		"multiple restarts with one known OOM":        {map[*promRequest]metrics.RangeResult{requests.restartsMax: both(2), requests.oom: both(1)}, true, false, true},
+		"OOM with missing restart source":             {map[*promRequest]metrics.RangeResult{requests.restartsMax: one(first, 1), requests.oom: both(1)}, false, false, true},
+		"positive OOM with additional ambiguous exit": {map[*promRequest]metrics.RangeResult{requests.restartsMax: both(1), requests.oom: both(1), requests.ambiguousExit: one(first, 1)}, true, false, true},
+		"missing numerator":                           {map[*promRequest]metrics.RangeResult{requests.throttledSum: one(first, 0)}, true, true, false},
+		"missing denominator":                         {map[*promRequest]metrics.RangeResult{requests.periodsSum: one(first, 100)}, true, true, false},
+		"zero denominator":                            {map[*promRequest]metrics.RangeResult{requests.periodsSum: both(0)}, true, true, false},
+		"missing peak":                                {map[*promRequest]metrics.RangeResult{requests.peak: one(first, 0)}, true, true, false},
+		"missing interval maximum":                    {map[*promRequest]metrics.RangeResult{requests.cfsMax: one(first, 0)}, true, true, false},
+		"missing running evidence":                    {map[*promRequest]metrics.RangeResult{requests.running: one(first, 12)}, true, true, false},
+		"missing CFS observations":                    {map[*promRequest]metrics.RangeResult{requests.cfsCount: one(first, 12)}, true, true, false},
+		"partial CFS observations":                    {map[*promRequest]metrics.RangeResult{requests.cfsCount: both(11)}, true, true, false},
+		"mismatched CFS scrapes":                      {map[*promRequest]metrics.RangeResult{requests.cfsGaps: one(first, 1)}, true, true, false},
+		"historical UID with no counters":             {map[*promRequest]metrics.RangeResult{requests.created: one(replaced, float64(identity.CreatedAt.Unix()))}, false, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := &scriptedPrometheus{responses: map[string]metrics.RangeResult{
@@ -761,7 +764,7 @@ func TestIncompleteEventCoveragePreservesMeasuredHarm(t *testing.T) {
 		t.Fatalf("observed harm was lost: %+v", events)
 	}
 	measured, missing := events.Replicas[0], events.Replicas[1]
-	if !measured.RestartsAvailable || !measured.OOMAvailable || !measured.ThrottlingAvailable || missing.RestartsAvailable || missing.OOMAvailable || missing.ThrottlingAvailable {
+	if !measured.RestartsAvailable || measured.OOMAvailable || measured.OOMKills != 1 || measured.Restarts != 2 || !measured.ThrottlingAvailable || missing.RestartsAvailable || missing.OOMAvailable || missing.ThrottlingAvailable {
 		t.Fatalf("per-UID availability was lost: %+v", events.Replicas)
 	}
 }

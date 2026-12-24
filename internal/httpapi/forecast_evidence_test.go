@@ -1,0 +1,103 @@
+package httpapi
+
+import (
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/kuberight/kuberight/internal/usage"
+)
+
+func TestForecastFiveMinuteBudget(t *testing.T) {
+	for _, c := range []struct {
+		horizon int
+		status  int
+	}{{72, 200}, {144, 200}, {288, 200}, {289, 400}, {2161, 400}} {
+		t.Run(fmt.Sprint(c.horizon), func(t *testing.T) {
+			source := healthyUsage(900)
+			forecaster := &fakeForecaster{}
+			api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source, Forecaster: forecaster})
+			payload := fmt.Sprintf(`{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","resource":"cpu","horizon":%d,"step":"5m"}`, c.horizon)
+			res, body := api.do(t, http.MethodPost, "/api/v1/forecasts", "alice", payload)
+			if res.Code != c.status {
+				t.Fatalf("%d %v", res.Code, body["error"])
+			}
+			if c.status != 200 {
+				return
+			}
+			w := source.windows[0]
+			if w.Step != 5*time.Minute || !w.End.Equal(w.End.Truncate(w.Step)) || forecaster.request.IntervalSeconds != 300 || len(body["forecast"].([]any)) != c.horizon {
+				t.Fatal("wrong resolution, end or horizon")
+			}
+			ev := body["evidence"].(map[string]any)
+			if ev["observedPoints"] != float64(900) || ev["expectedPoints"] != float64(4033) {
+				t.Fatal(ev)
+			}
+			if c.horizon == 288 && (ev["minimumSelectionSamples"] != 864.0 || ev["minimumCalibrationSamples"] != 2304.0) {
+				t.Fatal(ev)
+			}
+		})
+	}
+}
+
+func TestForecastAttributionCannotSilentlyDowngrade(t *testing.T) {
+	spec := checkoutSpec()
+	spec.MetricIdentity = recommendationIdentity(2)
+	for _, c := range []struct {
+		name      string
+		inventory fakeInventory
+		status    int
+	}{
+		{"deleted", fakeInventory{err: ErrWorkloadNotFound}, 404},
+		{"scope", fakeInventory{err: ErrWorkloadOutOfScope}, 422},
+		{"no UID source", fakeInventory{spec: spec}, 422},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := healthyUsage(100)
+			api := newTestAPI(t, nil, Dependencies{Provider: c.inventory, Usage: src, Forecaster: &fakeForecaster{}})
+			res, _ := api.do(t, http.MethodPost, "/api/v1/forecasts", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","resource":"cpu","horizon":3}`)
+			if res.Code != c.status || len(src.windows) != 0 {
+				t.Fatalf("got %d, unrestricted history queries %d", res.Code, len(src.windows))
+			}
+		})
+	}
+}
+
+func TestForecastBudgetExcludesGapsAndStaleTails(t *testing.T) {
+	end := time.Unix(3600000, 0).UTC()
+	step := 5 * time.Minute
+	w := usage.Window{Duration: 2 * time.Hour, Step: step, End: end}
+	var pts []usage.Point
+	for i := -24; i <= 0; i++ {
+		if i != -6 {
+			pts = append(pts, usage.Point{Timestamp: end.Add(time.Duration(i) * step)})
+		}
+	}
+	e, err := forecastEvidenceFor(w, pts, 3, .9)
+	if err != nil || e.ContiguousPoints != 6 || e.MissingSlots != 1 || e.ExpectedPoints != 25 || e.SelectionFolds != 0 || e.FirstSelectionScore != nil {
+		t.Fatalf("%+v %v", e, err)
+	}
+	w.Duration = 48 * time.Hour
+	e, err = forecastEvidenceFor(w, pts, 3, .9)
+	if err != nil || e.FirstSelectionScore == nil || !e.FirstSelectionScore.Equal(end.Add(45*step)) {
+		t.Fatalf("%+v %v", e, err)
+	}
+	e, err = forecastEvidenceFor(w, pts[:len(pts)-1], 3, .9)
+	if err != nil || e.ContiguousPoints != 0 {
+		t.Fatalf("stale tail counted as current: %+v %v", e, err)
+	}
+}
+
+func TestForecastInsufficientHistoryStillReportsBudget(t *testing.T) {
+	source := healthyUsage(12)
+	api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source, Forecaster: &fakeForecaster{}})
+	res, body := api.do(t, http.MethodPost, "/api/v1/forecasts", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","resource":"cpu","step":"5m","horizon":288}`)
+	if res.Code != 422 || body["error"].(map[string]any)["code"] != "insufficient_history" {
+		t.Fatalf("status %d %v", res.Code, body["error"])
+	}
+	ev := body["evidence"].(map[string]any)
+	if ev["observedPoints"] != 12.0 || ev["minimumSelectionSamples"] != 864.0 || ev["bucketWarmupSeconds"] != 300.0 || ev["firstCalibratedScore"] == nil {
+		t.Fatal(ev)
+	}
+}

@@ -241,6 +241,37 @@ func buildReplayFixture() *replayFixture {
 		fixture.add("kube_pod_container_status_last_terminated_reason", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "container": "app", "reason": reason}, replayMiddle, replayEnd, constant(1))
 	}
 
+	// A stopped pod can keep publishing counters. Those observations
+	// cannot backfill an unrelated gap during a running interval.
+	fixture.replicaSet("phasegap", "phasegap-aaaa1", replayCreated, replayOrigin, replayEnd)
+	fixture.desired("Deployment", "deployment", "phasegap", replayOrigin, replayEnd, constant(1))
+	phasePod := steadyPods("phasegap", "aaaa1", 1, replayOrigin, replayEnd, 150)[0]
+	phasePod.throttled = 0.2
+	phasePod.oom, phasePod.oomAt = true, replayMiddle
+	fixture.pod(phasePod)
+	for _, metric := range []string{"container_cpu_cfs_periods_total", "container_cpu_cfs_throttled_periods_total", "kube_pod_status_phase", "kube_pod_container_status_restarts_total"} {
+		for _, series := range fixture.series[metric] {
+			if series.labels["pod"] != phasePod.name {
+				continue
+			}
+			for at := range series.samples {
+				switch metric {
+				case "kube_pod_status_phase":
+					if at > replayMiddle.Unix() {
+						series.samples[at] = 0
+					}
+				case "kube_pod_container_status_restarts_total":
+					if at >= replayMiddle.Unix() {
+						series.samples[at] = 2
+					}
+				default:
+					if at > replayStart.Add(time.Hour).Unix() && at <= replayStart.Add(2*time.Hour).Unix() {
+						delete(series.samples, at)
+					}
+				}
+			}
+		}
+	}
 	// The same running population can have independent CFS scrape failures.
 	// Keep KSM, CPU and memory intact so no other signal hides them.
 	fixture.replicaSet("cfs", "cfs-aaaa1", replayCreated, replayOrigin, replayEnd)
@@ -648,6 +679,19 @@ func replayAttribution(t *testing.T, source *Source, namespace string) {
 			if replica := events.Replicas[i]; replica.OOMAvailable != want {
 				t.Errorf("exit #%d: OOM availability %v, want %v", i, replica.OOMAvailable, want)
 			}
+		}
+	})
+	t.Run("off-phase samples never certify CFS coverage or unknown restarts", func(t *testing.T) {
+		pod := steadyPods("phasegap", "aaaa1", 1, replayOrigin, replayEnd, 150)[0]
+		events, err := source.EventsForIdentity(ctx, replaySubject("Deployment", "phasegap"), replayIdentity(replayCreated, 1, livePod(pod.name, pod.uid, pod.from)), replayWindow)
+		if err != nil || len(events.Replicas) != 1 || !events.Available || events.Restarts != 2 || events.OOMKills != 1 || math.Abs(events.ThrottlingRatio-0.2) > 0.01 {
+			t.Fatalf("observed harm lost: %+v, err=%v", events, err)
+		}
+		if events.ThrottlingAvailable || events.Replicas[0].ThrottlingAvailable {
+			t.Errorf("off-phase readings filled a running CFS gap: %+v", events)
+		}
+		if events.OOMAvailable || events.Replicas[0].OOMAvailable {
+			t.Errorf("one OOM incorrectly classified two restarts: %+v", events)
 		}
 	})
 	t.Run("CFS observations require paired counters and complete windows", func(t *testing.T) {

@@ -3615,26 +3615,53 @@ components:
         horizon:
           type: integer
           minimum: 1
-          maximum: 168
+          maximum: 288
           default: 24
-          description: Number of forecast steps; at most 168 at 15m or 1h steps and 90 at 24h steps.
+          description: Maximum 288 steps at 5m, 168 at 15m or 1h and 90 at 24h.
         step:
           type: string
-          enum: ["15m", "1h", "24h"]
+          enum: ["5m", "15m", "1h", "24h"]
           default: "1h"
           description: |
-            Forecast resolution. Use `15m` with one or two steps to predict 15 or 30 minutes ahead.
+            Forecast resolution. Use `5m` for up to 24 hours at five-minute resolution. Use `15m` with one or two steps to predict 15 or 30 minutes ahead.
             `24h` forecasts daily mean CPU and daily peak
             memory for 30- and 90-day horizons; it needs at least 48 days of
             Prometheus history and no fewer days than the horizon.
         window:
           type: string
-          description: Go duration from 48h to 720h at 15m or 1h steps, or to 4320h at 24h steps. Defaults to KUBERIGHT_FORECAST_WINDOW at 15m or 1h steps and to twice the horizon (at least 48 days) at 24h steps.
+          description: Go duration from 48h to 720h at 5m, 15m or 1h steps, or to 4320h at 24h steps. Defaults to KUBERIGHT_FORECAST_WINDOW at 5m, 15m or 1h steps and to twice the horizon (at least 48 days) at 24h steps.
         confidenceLevel:
           type: number
           enum: [0.8, 0.9, 0.95]
           default: 0.9
 
+    ForecastEvidence:
+      type: object
+      description: |
+        Grid budget based on uninterrupted observations through the last complete UTC bucket.
+        Earliest external scoring times assume no further gaps and are absent if the
+        requested lookback cannot fit the required training and validation data.
+        The model diagnostics report the actual folds used.
+      additionalProperties: true
+      properties:
+        windowEnd: { type: string, format: date-time }
+        historySeconds: { type: integer }
+        bucketWarmupSeconds: { type: integer }
+        stepSeconds: { type: integer }
+        horizonSteps: { type: integer }
+        trainingSamples: { type: integer }
+        selectionFolds: { type: integer }
+        calibrationFolds: { type: integer }
+        evaluationFolds: { type: integer }
+        minimumForecastSamples: { type: integer }
+        expectedPoints: { type: integer }
+        observedPoints: { type: integer }
+        missingSlots: { type: integer }
+        contiguousPoints: { type: integer }
+        minimumSelectionSamples: { type: integer }
+        minimumCalibrationSamples: { type: integer }
+        firstSelectionScore: { type: string, format: date-time }
+        firstCalibratedScore: { type: string, format: date-time }
     ForecastResult:
       type: object
       required: [resource, unit, step, history, forecast, confidenceLevel, diagnostics, experimental, warning]
@@ -3649,6 +3676,7 @@ components:
             $ref: "#/components/schemas/UsagePoint"
         historyQuality:
           $ref: "#/components/schemas/DataQualityReport"
+        evidence: { $ref: "#/components/schemas/ForecastEvidence" }
         forecast:
           type: array
           items:
@@ -4217,6 +4245,7 @@ components:
       additionalProperties: false
       required: [error]
       properties:
+        evidence: { $ref: "#/components/schemas/ForecastEvidence" }
         error:
           type: object
           additionalProperties: false

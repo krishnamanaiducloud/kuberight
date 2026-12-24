@@ -454,6 +454,10 @@ func ownershipExpression(subject Subject, identity WorkloadIdentity) string {
 	return "max by (namespace, pod, uid, created_by_name) ((" + owned + ") and on (namespace, pod, uid) (" + podStartedExpression(subject) + " >= " + created + "))"
 }
 
+func runningPhase(subject Subject) string {
+	return "(kube_pod_status_phase{namespace=" + strconv.Quote(subject.Namespace) + ",pod=~" + strconv.Quote(podPattern(subject)) + `,phase="Running"} == 1)`
+}
+
 func buildAttributionQueries(subject Subject, identity WorkloadIdentity, step time.Duration) (attributionQueries, error) {
 	if err := subject.Validate(); err != nil {
 		return attributionQueries{}, err
@@ -467,7 +471,7 @@ func buildAttributionQueries(subject Subject, identity WorkloadIdentity, step ti
 	quote := strconv.Quote
 	queries := attributionQueries{owned: ownershipExpression(subject, identity), selector: subject.selector()}
 	queries.unambiguous = "(" + queries.owned + " unless on (namespace, pod) (count by (namespace, pod) (" + queries.owned + ") > 1))"
-	queries.running = "(" + queries.owned + " and on (namespace, pod, uid) (kube_pod_status_phase{namespace=" + quote(subject.Namespace) + ",pod=~" + quote(podPattern(subject)) + `,phase="Running"} == 1))`
+	queries.running = "(" + queries.owned + " and on (namespace, pod, uid) " + runningPhase(subject) + ")"
 	queries.cpuPerPod = queries.metricByUID(subject, "rate", "container_cpu_usage_seconds_total", rateWindow(step)) + " * 1000"
 	queries.memoryPod = queries.metricByUID(subject, "max_over_time", "container_memory_working_set_bytes", promDuration(step))
 	if metric, ok := desiredReplicaMetrics[subject.Kind]; ok {
@@ -604,7 +608,7 @@ func AttributedRecommendationQueryFingerprint(subject Subject, identity Workload
 		mode = AttributionLivePods
 	}
 	parts := []string{
-		"kuberight-recommendation-queries/attributed-v4", mode, identity.UID, identity.CreatedAt.UTC().Format(time.RFC3339Nano),
+		"kuberight-recommendation-queries/attributed-v5", mode, identity.UID, identity.CreatedAt.UTC().Format(time.RFC3339Nano),
 		strings.Join(pairs, ","),
 		strconv.FormatInt(plan.start.Unix(), 10), strconv.FormatInt(plan.end.Unix(), 10), strconv.FormatInt(int64(plan.step), 10),
 		plan.cpuPerPod, plan.memoryPod, plan.desired,
@@ -782,8 +786,10 @@ func (plan attributionPlan) eventRequests() eventRequests {
 		peak:               plan.instantRequest("quantile_over_time(0.95, (" + ratios + ")" + rng + ")"),
 		cfsMax:             plan.instantRequest("max_over_time((" + ratios + ")" + rng + ")"),
 		cfsGaps:            plan.instantRequest("count_over_time((" + byUID("max", gaps) + ")" + rng + ")"),
+		// Intersect at each evaluation, before counting. A trailing
+		// rate after a container stops cannot fill an earlier hole.
 		// Idle intervals with both counters but no periods are measured.
-		cfsCount: plan.instantRequest("count_over_time((" + byUID("max", n+" and "+d) + ")" + rng + ")"),
+		cfsCount: plan.instantRequest("count_over_time(((" + byUID("max", n+" and "+d) + ") and on (namespace, pod, uid) " + runningPhase(plan.subject) + ")" + rng + ")"),
 		running:  plan.instantRequest("count_over_time((max by (pod, uid) (" + plan.running + "))" + rng + ")"),
 		created:  plan.instantRequest(plan.podCreatedExpression()),
 	}
@@ -1382,7 +1388,10 @@ func (source *Source) EventsForIdentity(ctx context.Context, subject Subject, id
 			(replica.Restarts == 0 || (replica.Restarts == 1 && terminationValues[key] > 0))
 		if value, ok := oomValues[key]; ok && value > 0 {
 			replica.OOMKills = int64(math.Round(math.Max(1, value)))
-			replica.OOMAvailable = true
+			// Preserve positive evidence as a lower bound. A single
+			// last-termination gauge cannot classify other restarts.
+			replica.OOMAvailable = replica.RestartsAvailable && ambiguousExits[key] == 0 &&
+				replica.Restarts == 1 && replica.OOMKills == 1
 			events.OOMKills += replica.OOMKills
 		}
 		events.OOMAvailable = events.OOMAvailable && replica.OOMAvailable

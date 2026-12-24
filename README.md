@@ -11,11 +11,12 @@ KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a s
 
 ## Evaluating the accuracy candidate
 
-The development tree targets app `0.1.0-rc.15` and chart `0.1.0-rc.15.1`.
+The development tree targets app `0.1.0-rc.16` and chart `0.1.0-rc.16.1`.
 These are local candidate versions. Use a verified local image and chart
 together when evaluating this tree. The public install instructions below
 refer to the published release. Read [measurement safeguards](docs/known-limitations.md#measuring-recommendation-safety)
-before acting on an estimate.
+before acting on an estimate. The [accuracy campaign](docs/accuracy-campaign.md)
+covers the release checks, resumable local validation and forecast experiments.
 
 ## Helm chart
 

@@ -74,7 +74,10 @@ type ModelMetadata struct {
 }
 
 // Calibration reports coverage on the newest untouched horizon, if known.
-// Factor stays at one: the evaluation period is never used to tune widths.
+// Factor stays at one. The evaluation period is never used to tune widths.
+// Calibrated indicates fitting on disjoint residuals with a complete holdout.
+// CalibratedCoverage is available only for intervals passing the point-error,
+// width, sample-size and observed-coverage checks used for capacity decisions.
 type Calibration struct {
 	Method             string   `json:"method"`
 	NominalCoverage    float64  `json:"nominalCoverage"`
@@ -96,13 +99,20 @@ type BacktestRequest struct {
 	ConfidenceLevel float64     `json:"confidence_level"`
 }
 
+// ErrorTotals retain unrounded numerators and denominators for pooling
+// scored origins and comparing exact forecasts against non-exact baselines.
+type ErrorTotals struct {
+	Demand, AbsoluteError, BaselineAbsoluteError float64
+}
+
 // Score summarizes forecast errors against what actually happened.
 type Score struct {
-	Samples int      `json:"samples"`
-	MAE     float64  `json:"mae"`
-	RMSE    float64  `json:"rmse"`
-	SMAPE   float64  `json:"smape"`
-	MAPE    *float64 `json:"mape"`
+	Totals  ErrorTotals `json:"-"`
+	Samples int         `json:"samples"`
+	MAE     float64     `json:"mae"`
+	RMSE    float64     `json:"rmse"`
+	SMAPE   float64     `json:"smape"`
+	MAPE    *float64    `json:"mape"`
 	// WAPE is the total absolute error over the total actual value.
 	WAPE              *float64 `json:"wape,omitempty"`
 	Coverage          float64  `json:"coverage"`

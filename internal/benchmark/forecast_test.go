@@ -42,7 +42,7 @@ func TestRunForecastTracesScoresEachResource(t *testing.T) {
 		for _, count := range summary.Models {
 			models += count
 		}
-		if models != 2*config.Origins || summary.MedianWAPE <= 0 || summary.MedianBaselineWAPE <= 0 {
+		if models != 2*config.Origins || summary.MedianWAPE == nil || *summary.MedianWAPE <= 0 || summary.MedianBaselineWAPE == nil || *summary.MedianBaselineWAPE <= 0 {
 			t.Fatalf("%s: models=%v wape=%v baseline=%v", summary.Resource, summary.Models, summary.MedianWAPE, summary.MedianBaselineWAPE)
 		}
 	}
@@ -57,13 +57,14 @@ func TestHourlyAveragesPreserveShortGapsForFoldLocalFilling(t *testing.T) {
 	for index := range values {
 		values[index] = float64(index / per)
 	}
-	// Hour 2 loses all its samples; hour 3 loses fewer than half.
+	// Hour 2 is absent and hour 3 is partial. Neither can be scored.
+	// Hour 4 must retain its original timestamp after both gaps.
 	for index := 2 * per; index < 3*per; index++ {
 		values[index] = math.NaN()
 	}
 	values[3*per] = math.NaN()
 	out, stamps, ok := hourly(values)
-	if !ok || len(out) != 5 || out[1] != 1 || out[2] != 3 || out[3] != 4 || stamps[2].Sub(stamps[1]) != 2*time.Hour {
+	if !ok || len(out) != 4 || out[1] != 1 || out[2] != 4 || out[3] != 5 || stamps[2].Sub(stamps[1]) != 3*time.Hour {
 		t.Fatalf("out=%v ok=%v", out, ok)
 	}
 	// A leading gap cannot be interpolated.

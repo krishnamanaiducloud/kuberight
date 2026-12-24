@@ -414,7 +414,9 @@ func (source *Source) Events(ctx context.Context, subject Subject, window Window
 	events.OOMAvailable = restartsFound && (events.Restarts == 0 || (events.Restarts == 1 && terminatedFound && terminated > 0))
 	if oomFound && oom > 0 {
 		events.OOMKills = int64(math.Round(math.Max(oom, 0)))
-		events.OOMAvailable = true
+		// One last reason per container is not a count of every
+		// restart, especially when the counters cover multiple pods.
+		events.OOMAvailable = restartsFound && events.Restarts == 1 && events.OOMKills == 1
 	}
 	// A zero denominator yields NaN, which normalization drops, so a container
 	// without CFS periods reports throttling as unavailable rather than zero.

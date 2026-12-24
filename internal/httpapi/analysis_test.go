@@ -512,3 +512,77 @@ func TestPercentTextKeepsSmallValuesVisible(t *testing.T) {
 		}
 	}
 }
+
+func TestEvaluationRetainsTimelineAndMillicoreUnits(t *testing.T) {
+	ctx := context.Background()
+	subject := usage.Subject{Namespace: "shop", Kind: "Deployment", Workload: "checkout", Container: "api"}
+	for _, gap := range []int{0, 1, 5} {
+		source := healthyUsage(10)
+		source.history.CPU = steadySeries("cpu", "millicores", 24*14, 300, time.Hour)
+		points := source.history.CPU.Points
+		// Break a training block, never a scored one. A long gap discards the
+		// older prefix and a short one expands the backtest grid.
+		source.history.CPU.Points = append(points[:70:70], points[70+gap:]...)
+		cpu, times := hourlyPeaks(source.history.CPU, .001)
+		engine := forecast.NewEngine(1)
+		original, err := engine.Backtest(ctx, forecast.BacktestRequest{
+			Samples: cpu, Timestamps: times, Horizon: backtestHorizon, Origins: backtestOrigins,
+			IntervalSeconds: 3600, Resource: "cpu", ConfidenceLevel: forecastIntervalLevel,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := &apiServer{usage: source, config: fallbackConfig(), forecaster: engine}
+		e := server.forecastEvaluation(ctx, subject, fixedNow)
+		if !e.Available || e.Unit != "millicores" || len(e.Points) != backtestHorizon || len(e.Origins) != backtestOrigins || e.Overall == nil {
+			t.Fatalf("gap %d: missing evaluation %+v", gap, e)
+		}
+		check := func(got, raw forecast.Score) {
+			t.Helper()
+			if got.MAE != 1000*raw.MAE || got.RMSE != 1000*raw.RMSE || got.BaselineMAE != 1000*raw.BaselineMAE || got.Coverage != raw.Coverage || got.MeanIntervalWidth != raw.MeanIntervalWidth {
+				t.Fatalf("gap %d: scores in wrong units or misaligned: %+v vs %+v", gap, got, raw)
+			}
+		}
+		check(*e.Overall, original.Overall)
+		for i, origin := range e.Origins {
+			check(origin.Score, original.Origins[i].Score)
+		}
+		for i, point := range e.Points {
+			if !point.Timestamp.Equal(times[len(times)-backtestHorizon+i]) || point.Actual != original.Points[i].Actual*1000 {
+				t.Fatalf("gap %d: final point %d misaligned: %+v", gap, i, point)
+			}
+		}
+	}
+}
+
+func TestEvaluationRejectsMissingScoredHour(t *testing.T) {
+	source := healthyUsage(10)
+	source.history.CPU = steadySeries("cpu", "millicores", 24*14, 300, time.Hour)
+	points := source.history.CPU.Points
+	source.history.CPU.Points = append(points[:len(points)-5], points[len(points)-4:]...)
+	server := &apiServer{usage: source, config: fallbackConfig(), forecaster: forecast.NewEngine(1)}
+	e := server.forecastEvaluation(context.Background(), usage.Subject{}, fixedNow)
+	if e.Available || !strings.Contains(e.Reason, "missing") || e.Overall != nil {
+		t.Fatalf("missing observation was hidden: available=%v reason=%q", e.Available, e.Reason)
+	}
+}
+
+func TestDemandForecastNeverSubstitutesShorterHorizon(t *testing.T) {
+	history := usage.History{CPU: steadySeries("cpu", "millicores", 336, 500, time.Hour), Memory: steadySeries("memory", "bytes", 336, 400<<20, time.Hour)}
+	server := &apiServer{forecaster: &backtestingForecaster{coverage: .9}}
+	spec := checkoutSpec()
+	ctx := context.Background()
+	f, warning := server.demandForecast(ctx, history, 7, spec, "api")
+	if warning != "" || f == nil || f.Horizon != 168*time.Hour || f.EmpiricalCoverage == nil {
+		t.Fatalf("supported seven-day horizon unavailable: %+v %q", f, warning)
+	}
+	for _, days := range []int{8, 30, 90} {
+		policy := optimizer.DefaultPolicy()
+		policy.TrendHorizonDays = days
+		input := optimizer.Input{Policy: &policy, Container: "api"}
+		warnings := server.assessmentContext(ctx, &input, spec, history)
+		if input.Forecast != nil || !strings.Contains(strings.Join(warnings, " "), "seven days") {
+			t.Fatalf("substituted a partial forecast for %d days: %+v %q", days, input.Forecast, warnings)
+		}
+	}
+}
