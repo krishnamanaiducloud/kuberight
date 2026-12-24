@@ -407,16 +407,21 @@ func (server *apiServer) health(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (server *apiServer) ready(w http.ResponseWriter, r *http.Request) {
+	// The default kubelet probe has a five-second timeout. Bound the entire
+	// dependency chain, including a pool reconnect and optional integrations,
+	// while preserving any earlier cancellation from the caller.
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
 	// "authentication" is kept for clients of earlier releases, which require
 	// it; KubeRight has no sign-in, so it mirrors the configuration check.
 	checks := map[string]string{"configuration": "ready", "authentication": "ready"}
 	ready := true
-	if err := server.access.Ready(r.Context()); err != nil {
+	if err := server.access.Ready(ctx); err != nil {
 		checks["configuration"], checks["authentication"] = "invalid", "unavailable"
 		ready = false
 	}
 	if server.provider != nil {
-		if err := server.provider.Ready(r.Context()); err != nil {
+		if err := server.provider.Ready(ctx); err != nil {
 			checks["dataProvider"] = "unavailable"
 			ready = false
 		} else {
@@ -426,7 +431,7 @@ func (server *apiServer) ready(w http.ResponseWriter, r *http.Request) {
 		checks["dataProvider"] = "not_configured"
 	}
 	// The store holds recommendation and audit state, so it is critical.
-	if err := server.repository.Ready(r.Context()); err != nil {
+	if err := server.repository.Ready(ctx); err != nil {
 		checks["repository"] = "unavailable"
 		ready = false
 	} else {
@@ -434,8 +439,8 @@ func (server *apiServer) ready(w http.ResponseWriter, r *http.Request) {
 	}
 	// Prometheus and forecasting are optional enrichments. Their outages
 	// degrade individual features but do not remove the API from service.
-	checks["usageMetrics"] = optionalCheck(r.Context(), server.usage)
-	checks["forecasting"] = optionalCheck(r.Context(), server.forecaster)
+	checks["usageMetrics"] = optionalCheck(ctx, server.usage)
+	checks["forecasting"] = optionalCheck(ctx, server.forecaster)
 	status := http.StatusOK
 	state := "ready"
 	if !ready {
@@ -494,7 +499,7 @@ func (server *apiServer) audit(w http.ResponseWriter, r *http.Request) {
 	if !server.authorize(w, r, AccessAttributes{Verb: "list", Resource: "audit"}) {
 		return
 	}
-	result, err := server.repository.ListAuditEvents(r.Context(), page, pageSize)
+	result, err := server.repository.SearchAuditEvents(r.Context(), page, pageSize, r.URL.Query().Get("filter"))
 	if err != nil {
 		server.repositoryFailure(w, r, "list audit events", err)
 		return

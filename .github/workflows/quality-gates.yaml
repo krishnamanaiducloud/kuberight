@@ -214,6 +214,8 @@ jobs:
         with:
           version: v4.3.1
       - run: helm lint --strict charts/kuberight
+      - name: Verify production and OpenShift profile composition
+        run: python3 scripts/test-helm-openshift.py
       - name: Render every supported profile
         run: |
           mkdir -p /tmp/rendered

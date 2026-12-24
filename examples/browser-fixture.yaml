@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kr-tab-check
+  namespace: samples
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kr-tab-check
+  template:
+    metadata:
+      labels:
+        app: kr-tab-check
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - &sample
+        name: api
+        image: registry.k8s.io/pause:3.10
+        imagePullPolicy: IfNotPresent
+        resources:
+          requests: {cpu: 10m, memory: 8Mi}
+          limits: {cpu: 50m, memory: 32Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+      - <<: *sample
+        name: metrics
+        resources:
+          requests: {cpu: 20m, memory: 16Mi}
+          limits: {cpu: 100m, memory: 64Mi}

@@ -61,6 +61,10 @@ export function AssessmentPanel({ assessment }: { assessment: Assessment }) {
   const text = statusText[assessment.status]
   const savings = assessment.expectedSavings
   const forecast = assessment.forecast
+  const cpuConstraint: NonNullable<Assessment['cpuConstraint']> = assessment.cpuConstraint ?? {
+    status: 'unknown', signals: [], throttlingAvailable: false, throttlingRatio: 0, throttlingPeakRatio: 0,
+    pressureAvailable: false, pressureRatio: 0, pressurePeakRatio: 0, limitSaturationKnown: false, limitPinned: false,
+  }
   const memoryRisk = assessment.memoryRisk
   const memoryRiskTone = memoryRisk.limitSeverity === 'critical' ? 'error' : memoryRisk.growthClassification === 'suspicious_growth' || memoryRisk.limitSeverity === 'high' ? 'warning' : 'info'
   return (
@@ -117,6 +121,28 @@ export function AssessmentPanel({ assessment }: { assessment: Assessment }) {
             <Chip size="small" variant="outlined" color={forecast.calibrated ? 'default' : 'warning'} sx={wrappingChip}
               label={`${forecast.source === 'ml' ? 'ML' : 'Trend'} forecast ${formatMillicores(forecast.cpuMilli)} CPU${forecast.cpuUpperMilli ? ` (≤ ${formatMillicores(forecast.cpuUpperMilli)})` : ''} over ${forecast.horizon}${forecast.empiricalCoverage !== undefined ? `, ${share(forecast.empiricalCoverage)} held-out coverage` : ''}${forecast.usedForSizing ? ' · used for sizing' : ''}`} />
           )}
+        </Stack>
+      </Section>
+
+      <Section title="CPU constraint evidence">
+        <Alert severity={cpuConstraint.status === 'constrained' ? 'warning' : cpuConstraint.status === 'unknown' ? 'info' : 'success'} variant="outlined">
+          <AlertTitle>{cpuConstraint.status === 'constrained' ? 'CPU constraint signals observed' : cpuConstraint.status === 'unknown' ? 'CPU constraint status unknown' : 'No CPU constraint signals observed'}</AlertTitle>
+          {cpuConstraint.status === 'unknown'
+            ? 'Throttling, CPU pressure, and a configured CPU limit were not available for this assessment.'
+            : cpuConstraint.status === 'not_observed'
+              ? 'Available signals did not cross the assessment thresholds during this observation window.'
+              : 'Observed CPU can understate demand while these signals are present. Signals indicate symptoms and do not establish a root cause.'}
+        </Alert>
+        <Stack direction="row" sx={{ mt: 1, gap: 1, flexWrap: 'wrap' }}>
+          <Chip size="small" variant="outlined" sx={wrappingChip} label={cpuConstraint.throttlingAvailable
+            ? `Quota throttling ${share(cpuConstraint.throttlingRatio)} mean · ${share(cpuConstraint.throttlingPeakRatio)} P95 · ${share(cpuConstraint.throttlingMaxRatio)} maximum`
+            : 'Quota throttling unavailable'} />
+          <Chip size="small" variant="outlined" sx={wrappingChip} label={cpuConstraint.pressureAvailable
+            ? `CPU wait pressure ${share(cpuConstraint.pressureRatio)} mean · ${share(cpuConstraint.pressurePeakRatio)} peak`
+            : 'CPU wait pressure unavailable'} />
+          <Chip size="small" variant="outlined" sx={wrappingChip} label={!cpuConstraint.limitSaturationKnown
+            ? 'CPU limit saturation unavailable'
+            : cpuConstraint.limitPinned ? 'CPU limit saturation observed' : 'CPU limit saturation not observed'} />
         </Stack>
       </Section>
 

@@ -29,15 +29,21 @@ describe('TrendChips', () => {
 describe('CpuBehaviorChips', () => {
   it('flags peak throttling, pinned limits, and recurring spikes', () => {
     render(<CpuBehaviorChips throttling={0.02} throttlingPeak={0.41} pinned spikes={{ classification: 'recurring', count: 4, spikesPerDay: 1, medianDurationMinutes: 15, peakToMedian: 4.2, threshold: 500, recurringHourUtc: 9 }} />)
-    expect(screen.getByText('CPU throttled 2.0% · peak 41.0%').closest('.MuiChip-root')).toHaveClass('MuiChip-colorWarning')
+    expect(screen.getByText('CPU throttled 2.0% · P95 41.0% · maximum unavailable').closest('.MuiChip-root')).toHaveClass('MuiChip-colorWarning')
     expect(screen.getByText('Pinned at CPU limit')).toBeInTheDocument()
     expect(screen.getByText('Spikes recur daily ~09:00 UTC, 4.2× median')).toBeInTheDocument()
   })
 
   it('flags CPU waiting and memory stalls as saturation', () => {
     render(<CpuBehaviorChips cpuPressure={0.02} cpuPressurePeak={0.15} memoryPressurePeak={0.01} />)
-    expect(screen.getByText('CPU waiting 2.0% · peak 15.0%').closest('.MuiChip-root')).toHaveClass('MuiChip-colorWarning')
-    expect(screen.getByText('Memory stalled peak 1.0%').closest('.MuiChip-root')).toHaveClass('MuiChip-colorSuccess')
+    expect(screen.getByText('CPU waiting 2.0% · P95 15.0%').closest('.MuiChip-root')).toHaveClass('MuiChip-colorWarning')
+    expect(screen.getByText('Memory stalled P95 1.0%').closest('.MuiChip-root')).toHaveClass('MuiChip-colorSuccess')
+  })
+
+  it('leaves an absent counter unknown even when another statistic is present', () => {
+    render(<CpuBehaviorChips throttlingPeak={0.42} />)
+    expect(screen.getByText(/CPU throttled/)).toHaveTextContent('mean unavailable')
+    expect(screen.getByText(/CPU throttled/)).not.toHaveTextContent('0.0%')
   })
 
   it('renders nothing without throttling or spike data', () => {

@@ -35,25 +35,40 @@ func maxValue(series *usage.Series) float64 {
 	return peak
 }
 
-// rolloutShift compares mean CPU in the hour before and after each rollout
-// and returns the largest relative change.
-func rolloutShift(cpu usage.Series, events []usage.Event) (time.Time, float64, bool) {
+// rolloutShift returns the latest material change, even if a previous
+// revision caused a larger change. Ignore the ten-minute startup period.
+func rolloutShift(series usage.Series, events []usage.Event) (time.Time, float64, bool) {
 	var at time.Time
-	largest := 0.0
+	shift := 0.0
 	for _, event := range events {
-		if event.Kind != usage.EventRollout {
+		if event.Kind != usage.EventRollout || !event.Timestamp.After(at) {
 			continue
 		}
-		before, beforeCount := cpu.MeanBetween(event.Timestamp.Add(-time.Hour), event.Timestamp)
-		after, afterCount := cpu.MeanBetween(event.Timestamp.Add(10*time.Minute), event.Timestamp.Add(70*time.Minute))
+		before, beforeCount := series.MeanBetween(event.Timestamp.Add(-time.Hour), event.Timestamp)
+		after, afterCount := series.MeanBetween(event.Timestamp.Add(10*time.Minute), event.Timestamp.Add(70*time.Minute))
 		if beforeCount < 3 || afterCount < 3 || before <= 0 {
 			continue
 		}
-		if change := (after - before) / before; math.Abs(change) > math.Abs(largest) {
-			largest, at = change, event.Timestamp
+		if change := (after - before) / before; math.Abs(change) >= rolloutShiftThreshold {
+			shift, at = change, event.Timestamp
 		}
 	}
-	return at, largest, !at.IsZero()
+	return at, shift, !at.IsZero()
+}
+
+func latestRolloutShift(cpu, memory usage.Series, events []usage.Event) (time.Time, string) {
+	cpuAt, cpuChange, _ := rolloutShift(cpu, events)
+	memoryAt, memoryChange, _ := rolloutShift(memory, events)
+	switch {
+	case memoryAt.After(cpuAt):
+		return memoryAt, fmt.Sprintf("Memory changed %+.0f%%", memoryChange*100)
+	case cpuAt.IsZero():
+		return time.Time{}, ""
+	case cpuAt.Equal(memoryAt):
+		return cpuAt, fmt.Sprintf("CPU changed %+.0f%% and memory changed %+.0f%%", cpuChange*100, memoryChange*100)
+	default:
+		return cpuAt, fmt.Sprintf("CPU changed %+.0f%%", cpuChange*100)
+	}
 }
 
 func buildInsights(signals usage.Signals, current *ContainerSpec, found correlations, stepSeconds int64) []Insight {
@@ -111,8 +126,8 @@ func buildInsights(signals usage.Signals, current *ContainerSpec, found correlat
 	case optimizer.SpikesFrequent:
 		insights = append(insights, Insight{"warning", "Frequent CPU spikes", fmt.Sprintf("%.1f spikes per day, about %.0f minutes each, reaching %.1fx median usage. Size requests from P99 and keep any CPU limit above the largest spike.", spikes.SpikesPerDay, spikes.MedianDurationMinutes, spikes.PeakToMedian)})
 	}
-	if at, change, ok := rolloutShift(signals.CPU, signals.Events); ok && math.Abs(change) >= 0.25 {
-		insights = append(insights, Insight{"info", "A rollout changed usage", fmt.Sprintf("CPU changed %+.0f%% after the rollout at %s. Generated recommendations use only post-rollout data when enough remains.", change*100, at.Format(time.RFC3339))})
+	if at, change := latestRolloutShift(signals.CPU, signals.Memory, signals.Events); !at.IsZero() {
+		insights = append(insights, Insight{"info", "A rollout changed usage", fmt.Sprintf("%s after the rollout at %s. Generated recommendations use only post-rollout data when enough remains.", change, at.Format(time.RFC3339))})
 	}
 	if current != nil && current.CPURequestMilli > 0 {
 		if peak := maxValue(&signals.CPU); peak > 0 && peak < float64(current.CPURequestMilli)*0.3 {

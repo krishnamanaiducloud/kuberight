@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/kuberight/kuberight/internal/forecast"
 )
@@ -57,13 +58,16 @@ type ForecastTraceReport struct {
 	Summaries   []ForecastSummary `json:"summaries"`
 }
 
-// hourly averages the trace's five-minute samples into hours. An hour with
-// fewer than half its samples is missing; gaps of up to three hours are
-// interpolated, and a workload with a longer gap is skipped.
-func hourly(values []float64) ([]float64, bool) {
+// hourly retains only measured hourly means. Synthetic timestamps preserve
+// the original spacing so the forecast engine can fill bounded gaps inside
+// each training fold and reject any gap in a scored horizon.
+func hourly(values []float64) ([]float64, []time.Time, bool) {
 	per := 3600 / stepSeconds
-	out := make([]float64, len(values)/per)
-	for hour := range out {
+	hours := len(values) / per
+	var samples []float64
+	var stamps []time.Time
+	gap := 0
+	for hour := range hours {
 		total, count := 0.0, 0
 		for _, value := range values[hour*per : (hour+1)*per] {
 			if !math.IsNaN(value) {
@@ -71,30 +75,18 @@ func hourly(values []float64) ([]float64, bool) {
 				count++
 			}
 		}
-		out[hour] = math.NaN()
-		if count*2 >= per {
-			out[hour] = total / float64(count)
-		}
-	}
-	for index := 0; index < len(out); {
-		if !math.IsNaN(out[index]) {
-			index++
+		if count*2 < per {
+			gap++
+			if hour == 0 || hour == hours-1 || gap > 3 {
+				return nil, nil, false
+			}
 			continue
 		}
-		end := index
-		for end < len(out) && math.IsNaN(out[end]) {
-			end++
-		}
-		if index == 0 || end == len(out) || end-index > 3 {
-			return nil, false
-		}
-		for slot := index; slot < end; slot++ {
-			fraction := float64(slot-index+1) / float64(end-index+1)
-			out[slot] = out[index-1] + fraction*(out[end]-out[index-1])
-		}
-		index = end
+		gap = 0
+		samples = append(samples, total/float64(count))
+		stamps = append(stamps, time.Unix(int64(hour)*3600, 0).UTC())
 	}
-	return out, true
+	return samples, stamps, len(samples) > 0
 }
 
 type forecastOutcome struct {
@@ -115,7 +107,7 @@ func RunForecastTraces(series []TraceSeries, config ForecastTraceConfig) Forecas
 	report := ForecastTraceReport{Methodology: map[string]any{
 		"engine":     forecast.EngineVersion,
 		"workloads":  fmt.Sprintf("%d drawn at random (seed %d) from %d", len(order), config.Seed, len(series)),
-		"series":     "hourly means of the five-minute samples; gaps up to 3 hours interpolated, longer gaps skip the workload",
+		"series":     "hourly means of the five-minute samples; at least half the samples required per hour. Training gaps up to 3 hours are filled per fold. Missing evaluation hours skip the resource",
 		"backtest":   fmt.Sprintf("%d rolling origins of %d hours; each forecast sees only earlier hours and selects its model the same way live forecasts do", config.Origins, config.Horizon),
 		"interval":   fmt.Sprintf("%.0f%% prediction interval", config.Level*100),
 		"baseline":   "seasonal naive: the same hour one day earlier",
@@ -136,12 +128,12 @@ func RunForecastTraces(series []TraceSeries, config ForecastTraceConfig) Forecas
 					if resource == "memory" {
 						raw = item.MemoryBytes
 					}
-					values, ok := hourly(unpack(raw))
+					values, stamps, ok := hourly(unpack(raw))
 					if !ok {
 						continue
 					}
 					response, err := engine.Backtest(context.Background(), forecast.BacktestRequest{
-						Samples: values, Horizon: config.Horizon, Origins: config.Origins, IntervalSeconds: 3600, Resource: resource, ConfidenceLevel: config.Level,
+						Samples: values, Timestamps: stamps, Horizon: config.Horizon, Origins: config.Origins, IntervalSeconds: 3600, Resource: resource, ConfidenceLevel: config.Level,
 					})
 					if err != nil {
 						continue

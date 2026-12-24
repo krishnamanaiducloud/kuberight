@@ -14,7 +14,8 @@ topologySpreadConstraints:
   enabled: true
   maxSkew: 1
   topologyKey: topology.kubernetes.io/zone
-  whenUnsatisfiable: DoNotSchedule
+  # Soft zone balancing keeps replicas schedulable when a cluster has no zone labels.
+  whenUnsatisfiable: ScheduleAnyway
 autoscaling:
   enabled: true
   minReplicas: 2

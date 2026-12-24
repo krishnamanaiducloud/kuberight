@@ -78,9 +78,7 @@ func (template LatencyTemplate) Render(subject Subject) string {
 // ThrottlingRatioExpression returns the throttled share of CFS periods at
 // each step.
 func ThrottlingRatioExpression(subject Subject, step time.Duration) string {
-	selector := subject.selector()
-	window := rateWindow(step)
-	return "sum(rate(container_cpu_cfs_throttled_periods_total{" + selector + "}[" + window + "])) / sum(rate(container_cpu_cfs_periods_total{" + selector + "}[" + window + "]))"
+	return pairedThrottlingExpression(subject, "rate", rateWindow(step))
 }
 
 // ReplicasExpression counts pods that reported CPU usage at each step.
@@ -306,4 +304,8 @@ func (series Series) MeanBetween(from, to time.Time) (float64, int) {
 // when the window average is low.
 func ThrottlingPeakExpression(subject Subject, lookback, step time.Duration) string {
 	return "quantile_over_time(0.95, (" + ThrottlingRatioExpression(subject, step) + ")[" + promDuration(lookback) + ":" + promDuration(step) + "])"
+}
+
+func throttlingMaxExpression(subject Subject, lookback, step time.Duration) string {
+	return "max_over_time((" + ThrottlingRatioExpression(subject, step) + ")[" + promDuration(lookback) + ":" + promDuration(step) + "])"
 }

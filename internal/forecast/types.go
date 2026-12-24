@@ -73,8 +73,8 @@ type ModelMetadata struct {
 	Reused          bool      `json:"reused,omitempty"`
 }
 
-// Calibration is interval coverage measured on held-out data. Intervals are
-// widened by Factor when the held-out coverage fell short of the nominal level.
+// Calibration reports coverage on the newest untouched horizon, if known.
+// Factor stays at one: the evaluation period is never used to tune widths.
 type Calibration struct {
 	Method             string   `json:"method"`
 	NominalCoverage    float64  `json:"nominalCoverage"`
@@ -87,12 +87,13 @@ type Calibration struct {
 
 // BacktestRequest replays a history from past origins.
 type BacktestRequest struct {
-	Samples         []float64 `json:"samples"`
-	Horizon         int       `json:"horizon"`
-	Origins         int       `json:"origins"`
-	IntervalSeconds int       `json:"interval_seconds"`
-	Resource        string    `json:"resource"`
-	ConfidenceLevel float64   `json:"confidence_level"`
+	Timestamps      []time.Time `json:"timestamps,omitempty"`
+	Samples         []float64   `json:"samples"`
+	Horizon         int         `json:"horizon"`
+	Origins         int         `json:"origins"`
+	IntervalSeconds int         `json:"interval_seconds"`
+	Resource        string      `json:"resource"`
+	ConfidenceLevel float64     `json:"confidence_level"`
 }
 
 // Score summarizes forecast errors against what actually happened.

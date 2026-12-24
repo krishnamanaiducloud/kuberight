@@ -44,6 +44,7 @@ describe('Fleet', () => {
     expect(screen.getByText('6/10 · 5 succeeded · 1 failed')).toBeInTheDocument()
     expect(screen.getByText('one target unavailable')).toBeInTheDocument()
 
+    expect(screen.getByRole('progressbar', { name: 'Progress for fleet scan fsn_one' })).toHaveAttribute('aria-valuenow', '60')
     fireEvent.click(screen.getByRole('button', { name: 'New scan' }))
     // The namespace comes from live inventory, not free text.
     await chooseOption(screen.getByRole('combobox', { name: 'Namespace (optional)' }), 'payments', 'pay')

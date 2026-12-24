@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"slices"
 	"sort"
@@ -26,7 +25,7 @@ import (
 const (
 	maxSourceWarnings      = 5
 	maxSourceWarningLength = 256
-	// rolloutShiftThreshold is the relative CPU change around a rollout that
+	// rolloutShiftThreshold is the relative CPU or memory change around a rollout that
 	// makes pre-rollout usage unrepresentative.
 	rolloutShiftThreshold = 0.25
 	// Live advice is deliberately short-lived. Approval rechecks workload
@@ -525,14 +524,18 @@ func (server *apiServer) collectEvidence(ctx context.Context, subject usage.Subj
 		evidence.warnings = append(evidence.warnings, "restart and OOM history could not be read; review container events before applying")
 		eventQualityIssues = append(eventQualityIssues, "restart and OOM history could not be verified")
 	} else if !evidence.events.Available {
-		evidence.warnings = append(evidence.warnings, "restart and OOM history is unavailable because kube-state-metrics series were not found")
-		eventQualityIssues = append(eventQualityIssues, "restart and OOM history is unavailable")
+		evidence.warnings = append(evidence.warnings, "kube-state-metrics restart and OOM history is missing or incomplete for one or more replicas")
+		eventQualityIssues = append(eventQualityIssues, "restart and OOM history is unavailable or incomplete")
 	} else if !evidence.events.OOMAvailable {
-		evidence.warnings = append(evidence.warnings, "some restart events could not be classified because timestamped termination-reason metrics are unavailable")
+		evidence.warnings = append(evidence.warnings, "some exits could not be classified because termination evidence is missing, ambiguous, or only describes the latest restart")
 		eventQualityIssues = append(eventQualityIssues, "OOM history could not be verified for containers that restarted")
 	}
 	events := evidence.events
-	if events.ThrottlingAvailable && events.ThrottlingRatio == 0 {
+	if container.CPULimitMilli > 0 && !events.ThrottlingAvailable {
+		evidence.warnings = append(evidence.warnings, "CPU throttling metrics are missing or incomplete for a CPU-limited container")
+		eventQualityIssues = append(eventQualityIssues, optimizer.MissingCPUThrottlingIssue)
+	}
+	if events.ThrottlingAvailable && events.ThrottlingRatio == 0 && events.ThrottlingPeakRatio == 0 && events.ThrottlingMaxRatio == 0 {
 		evidence.warnings = append(evidence.warnings, "no CPU throttling was observed in the window")
 	}
 	// Usage recorded before a rollout that materially changed it describes
@@ -546,18 +549,20 @@ func (server *apiServer) collectEvidence(ctx context.Context, subject usage.Subj
 		rollouts = usage.RolloutsFromOwners(subject, metricIdentity.Owners, history.Start, history.End)
 	}
 	if rolloutErr == nil {
-		if at, change, ok := rolloutShift(history.CPU, rollouts); ok && math.Abs(change) >= rolloutShiftThreshold {
+		if at, change := latestRolloutShift(history.CPU, history.Memory, rollouts); !at.IsZero() {
 			minimumSamples := optimizer.DefaultPolicy().MinimumSamples
 			if policy != nil && policy.MinimumSamples > 0 {
 				minimumSamples = policy.MinimumSamples
 			}
 			cpuAfter, memoryAfter := history.CPU.Since(at), history.Memory.Since(at)
-			if len(cpuAfter.Points) >= minimumSamples && len(memoryAfter.Points) >= minimumSamples {
+			paired, pairedMemory, _ := usage.AlignPoints(cpuAfter, memoryAfter)
+			if len(paired.Points) >= minimumSamples && len(pairedMemory.Points) >= minimumSamples &&
+				paired.Points[0].Timestamp.Equal(pairedMemory.Points[0].Timestamp) {
 				history.CPU, history.Memory = cpuAfter, memoryAfter
 				recentRollout = true
-				evidence.warnings = append(evidence.warnings, fmt.Sprintf("CPU changed %+.0f%% after the rollout at %s; only the %d post-rollout samples were used", change*100, at.Format(time.RFC3339), len(cpuAfter.Points)))
+				evidence.warnings = append(evidence.warnings, fmt.Sprintf("%s after the rollout at %s. Only the %d paired post-rollout samples were used", change, at.Format(time.RFC3339), len(paired.Points)))
 			} else {
-				rolloutIssues = append(rolloutIssues, fmt.Sprintf("CPU changed %+.0f%% after the rollout at %s and too few post-rollout samples exist", change*100, at.Format(time.RFC3339)))
+				rolloutIssues = append(rolloutIssues, fmt.Sprintf("%s after the rollout at %s and too few paired post-rollout samples exist", change, at.Format(time.RFC3339)))
 			}
 		}
 	}
@@ -569,6 +574,9 @@ func (server *apiServer) collectEvidence(ctx context.Context, subject usage.Subj
 		evidence.informational = append(evidence.informational, fmt.Sprintf("%d CPU or memory samples without a counterpart at the same step, typically the first step after a restart, were merged into the nearest shared step by maximum", folded))
 	}
 	blockingCPU, informationalCPU := history.CPU.QualityIssues()
+	if len(history.CPU.Points) > 0 && len(history.Memory.Points) > 0 && !history.CPU.Points[0].Timestamp.Equal(history.Memory.Points[0].Timestamp) {
+		blockingCPU = append(blockingCPU, "CPU and memory have no shared sample timestamps")
+	}
 	blockingCPU = append(blockingCPU, rolloutIssues...)
 	blockingMemory, informationalMemory := history.Memory.QualityIssues()
 	issues := append(append([]string{}, blockingCPU...), blockingMemory...)
@@ -589,6 +597,7 @@ func (server *apiServer) collectEvidence(ctx context.Context, subject usage.Subj
 		ObservedCPUThrottlingAvailable:  events.ThrottlingAvailable,
 		ObservedCPUThrottlingRatio:      events.ThrottlingRatio,
 		ObservedCPUThrottlingPeakRatio:  events.ThrottlingPeakRatio,
+		ObservedCPUThrottlingMaxRatio:   events.ThrottlingMaxRatio,
 		ObservedCPUPressureRatio:        events.CPUPressureRatio,
 		ObservedCPUPressurePeakRatio:    events.CPUPressurePeakRatio,
 		ObservedCPUPressureAvailable:    events.CPUPressureAvailable,

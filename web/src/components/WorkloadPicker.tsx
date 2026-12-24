@@ -17,7 +17,7 @@ type WorkloadPickerProps = {
 export function WorkloadPicker({ value, onChange }: WorkloadPickerProps) {
   const [namespace, setNamespace] = useState(value?.namespace ?? '')
   const selectedNamespace = value?.namespace ?? namespace
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(value?.workload ?? '')
   const deferredSearch = useDeferredValue(search)
   const query = useQuery({
     queryKey: ['workload-picker', selectedNamespace, deferredSearch],
@@ -25,12 +25,14 @@ export function WorkloadPicker({ value, onChange }: WorkloadPickerProps) {
     enabled: selectedNamespace !== '',
     retry: false,
   })
-  const options = (query.data?.items ?? []) as WorkloadRecord[]
+  const options = (deferredSearch === search && query.data?.status?.available !== false
+    ? query.data?.items ?? [] : []) as WorkloadRecord[]
   const workload = options.find((option) => option.namespace === value?.namespace
     && option.kind === value.kind && option.name === value.workload) ?? null
   const containers = workload?.containers ?? []
 
   const selectWorkload = (next: WorkloadRecord | null) => {
+    if (!next) setSearch('')
     const first = next?.containers?.[0]?.name
     onChange(next && first ? { namespace: next.namespace, kind: next.kind, workload: next.name, container: first } : undefined)
   }
@@ -53,16 +55,25 @@ export function WorkloadPicker({ value, onChange }: WorkloadPickerProps) {
           sx={{ flex: 1, minWidth: 180 }}
         />
         <Autocomplete
+          key={selectedNamespace}
           sx={{ flex: 2, minWidth: 0 }}
           size="small"
           options={options}
-          loading={query.isFetching}
+          loading={query.isFetching || deferredSearch !== search}
+          clearOnBlur={false}
           disabled={selectedNamespace === ''}
           value={workload}
           onChange={(_, next) => selectWorkload(next)}
-          onInputChange={(_, text, reason) => { if (reason === 'input') setSearch(text) }}
+          onInputChange={(_, text, reason) => {
+            if (reason === 'clear') setSearch('')
+            if (reason !== 'input') return
+            setSearch(text)
+            // A filter is not a selection. MUI already clears the value for empty input.
+            if (value && text) onChange(undefined)
+          }}
           filterOptions={(items) => items}
           isOptionEqualToValue={(option, selected) => option.id === selected.id}
+          getOptionDisabled={(option) => !option.containers?.length}
           getOptionLabel={(option) => `${option.namespace} / ${option.kind} / ${option.name}`}
           renderInput={(params) => <TextField {...params} label="Workload" placeholder="Search namespace or name" />}
           noOptionsText={selectedNamespace === '' ? 'Select a namespace first' : query.isError ? 'Inventory could not be loaded' : 'No matching workloads'}

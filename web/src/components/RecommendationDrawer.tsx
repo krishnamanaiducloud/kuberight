@@ -120,12 +120,13 @@ export function RecommendationDrawer({ id, onClose }: { id: string | undefined; 
             {record.stability && <StabilityPanel stability={record.stability} />}
             <ResourceTable record={record} />
             <CpuBehaviorChips
-              throttling={record.cpuThrottlingAvailable || record.cpuThrottlingRatio !== undefined ? record.cpuThrottlingRatio : undefined}
-              throttlingPeak={record.cpuThrottlingAvailable || record.cpuThrottlingPeakRatio !== undefined ? record.cpuThrottlingPeakRatio : undefined}
+              throttling={record.cpuThrottlingAvailable === false ? undefined : record.cpuThrottlingRatio}
+              throttlingMax={record.cpuThrottlingAvailable === false ? undefined : record.cpuThrottlingMaxRatio}
+              throttlingPeak={record.cpuThrottlingAvailable === false ? undefined : record.cpuThrottlingPeakRatio}
               pinned={record.cpuLimitPinned} spikes={record.spikes}
-              cpuPressure={record.cpuPressureAvailable || record.cpuPressureRatio !== undefined ? record.cpuPressureRatio : undefined}
-              cpuPressurePeak={record.cpuPressureAvailable || record.cpuPressurePeakRatio !== undefined ? record.cpuPressurePeakRatio : undefined}
-              memoryPressurePeak={record.memoryPressureAvailable || record.memoryPressurePeakRatio !== undefined ? record.memoryPressurePeakRatio : undefined}
+              cpuPressure={record.cpuPressureAvailable === false ? undefined : record.cpuPressureRatio}
+              cpuPressurePeak={record.cpuPressureAvailable === false ? undefined : record.cpuPressurePeakRatio}
+              memoryPressurePeak={record.memoryPressureAvailable === false ? undefined : record.memoryPressurePeakRatio}
             />
             <TrendChips trends={record.trends} />
             {record.backtest && <BacktestTable backtest={record.backtest} />}

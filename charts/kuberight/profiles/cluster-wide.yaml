@@ -1,7 +1,4 @@
-# Fleet inventory profile. This grants read-only access across the cluster.
-replicaCount: 1
-autoscaling:
-  enabled: false
+# Grant cluster-wide read access without changing deployment or HPA settings.
 rbac:
   scope: cluster
   monitoring:

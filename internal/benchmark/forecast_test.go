@@ -3,6 +3,7 @@ package benchmark
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 // cyclicTrace is one workload with a daily cycle over 21 days of
@@ -50,7 +51,7 @@ func TestRunForecastTracesScoresEachResource(t *testing.T) {
 	}
 }
 
-func TestHourlyAveragesAndBridgesShortGaps(t *testing.T) {
+func TestHourlyAveragesPreserveShortGapsForFoldLocalFilling(t *testing.T) {
 	per := 3600 / stepSeconds
 	values := make([]float64, 6*per)
 	for index := range values {
@@ -61,8 +62,8 @@ func TestHourlyAveragesAndBridgesShortGaps(t *testing.T) {
 		values[index] = math.NaN()
 	}
 	values[3*per] = math.NaN()
-	out, ok := hourly(values)
-	if !ok || len(out) != 6 || out[2] != 2 || out[3] != 3 {
+	out, stamps, ok := hourly(values)
+	if !ok || len(out) != 5 || out[1] != 1 || out[2] != 3 || out[3] != 4 || stamps[2].Sub(stamps[1]) != 2*time.Hour {
 		t.Fatalf("out=%v ok=%v", out, ok)
 	}
 	// A leading gap cannot be interpolated.
@@ -70,7 +71,7 @@ func TestHourlyAveragesAndBridgesShortGaps(t *testing.T) {
 	for index := 0; index < per; index++ {
 		values[index] = math.NaN()
 	}
-	if _, ok := hourly(values); ok {
+	if _, _, ok := hourly(values); ok {
 		t.Fatal("a leading gap was bridged")
 	}
 }

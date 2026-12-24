@@ -311,6 +311,9 @@ func (server *apiServer) costTiers(ctx context.Context, current, recommended pac
 		return map[string]any{"available": false, "reason": "unit prices are not configured; set KUBERIGHT_COST_CPU_CORE_HOUR and KUBERIGHT_COST_MEMORY_GIB_HOUR", "billing": billing}
 	}
 	prices := server.pricer.Prices(ctx, "")
+	if !prices.Complete() {
+		return map[string]any{"available": false, "reason": server.unpricedReason(), "billing": billing}
+	}
 	monthly := func(cpuMilli, memoryBytes float64) float64 {
 		value := (cpuMilli/1000*prices.CPUCoreHour + memoryBytes/(1<<30)*prices.MemoryGiBHour) * hoursPerMonth
 		return math.Round(value*100) / 100

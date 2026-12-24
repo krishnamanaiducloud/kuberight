@@ -15,6 +15,7 @@ import (
 	"github.com/kuberight/kuberight/internal/config"
 	"github.com/kuberight/kuberight/internal/forecast"
 	"github.com/kuberight/kuberight/internal/metrics"
+	"github.com/kuberight/kuberight/internal/pricing"
 	"github.com/kuberight/kuberight/internal/repository"
 	"github.com/kuberight/kuberight/internal/usage"
 )
@@ -121,8 +122,7 @@ type forecastRequestBody struct {
 	Resource  string `json:"resource"`
 	Horizon   int    `json:"horizon,omitempty"`
 	Window    string `json:"window,omitempty"`
-	// Step is "1h" (the default, up to 168 steps) or "24h" (up to 90 steps)
-	// for 30- and 90-day horizons.
+	// Step is "15m", "1h" (the default), or "24h" for long horizons.
 	Step            string  `json:"step,omitempty"`
 	ConfidenceLevel float64 `json:"confidenceLevel,omitempty"`
 }
@@ -154,14 +154,18 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	}
 	step, defaultWindow, maximumHorizon := server.config.ForecastStep, server.config.ForecastWindow, 168
 	switch request.Step {
-	case "", "1h":
+	case "": // Use the configured step only when the caller omitted it.
+	case "1h":
+		step = time.Hour
+	case "15m":
+		step = 15 * time.Minute
 	case "24h":
 		// Daily steps reach 30 and 90 days ahead. The engine needs 48
 		// samples and never forecasts further than the history behind it.
 		step, maximumHorizon = 24*time.Hour, 90
 		defaultWindow = time.Duration(max(48, 2*request.Horizon)) * 24 * time.Hour
 	default:
-		respondError(w, r, http.StatusBadRequest, "invalid_request", "step must be 1h or 24h")
+		respondError(w, r, http.StatusBadRequest, "invalid_request", "step must be 1h or 24h, or 15m for short horizons")
 		return
 	}
 	if request.Horizon < 1 || request.Horizon > maximumHorizon {
@@ -269,13 +273,17 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 			Upper:     roundMilli(interval.Upper * scale),
 		}
 	}
+	warning := "Forecasts are experimental and advisory. They never change recommendations or workloads."
+	if response.Warning != "" {
+		warning += " " + response.Warning
+	}
 	diagnostics := response
 	diagnostics.Predictions, diagnostics.ConfidenceIntervals = nil, nil
 	respondJSON(w, http.StatusOK, map[string]any{
 		"subject": subject, "resource": request.Resource, "unit": series.Unit, "step": step.String(),
 		"history": series.Points, "historyQuality": series.Quality, "forecast": points,
 		"confidenceLevel": request.ConfidenceLevel, "diagnostics": diagnostics, "experimental": true,
-		"warning":     "Forecasts are experimental and advisory; they never change recommendations or workloads.",
+		"warning":     warning,
 		"attribution": map[string]any{"mode": attribution, "complete": len(attributionIssues) == 0, "issues": attributionIssues},
 	})
 }
@@ -347,8 +355,13 @@ func roundMilli(value float64) float64 { return math.Round(value*1000) / 1000 }
 // false when no CPU and memory price is known, so callers report the cost as
 // unavailable instead of zero.
 func (server *apiServer) monthlyCost(ctx context.Context, namespace string, cpuMilli, memoryBytes int64, replicas int32) (cost float64, source string, ok bool) {
-	prices := server.pricer.Prices(ctx, namespace)
-	if prices.CPUCoreHour <= 0 || prices.MemoryGiBHour <= 0 {
+	return allocationCost(server.pricer.Prices(ctx, namespace), cpuMilli, memoryBytes, replicas)
+}
+
+// Always compare allocations using the same price snapshot. An OpenCost
+// refresh or fallback between two lookups would distort the difference.
+func allocationCost(prices pricing.Prices, cpuMilli, memoryBytes int64, replicas int32) (float64, string, bool) {
+	if !prices.Complete() || replicas <= 0 {
 		return 0, prices.Source, false
 	}
 	perReplica := float64(cpuMilli)/1000*prices.CPUCoreHour + float64(memoryBytes)/bytesPerGiB*prices.MemoryGiBHour
@@ -376,7 +389,7 @@ const (
 // strict funnel: an item cannot be approved, observed, or verified unless it
 // is also a fresh, approvable recommendation. Realized infrastructure savings
 // are intentionally unavailable without billing allocation and a counterfactual.
-func (server *apiServer) computeSavings(ctx context.Context, namespace string) ([]savingsItem, savingsSummary, error) {
+func (server *apiServer) computeSavings(ctx context.Context, namespace, filter string) ([]savingsItem, savingsSummary, error) {
 	summary := savingsSummary{
 		Currency: server.config.CostCurrency,
 		Basis:    server.savingsBasis(),
@@ -390,7 +403,7 @@ func (server *apiServer) computeSavings(ctx context.Context, namespace string) (
 	now := server.now()
 	for page := 1; ; page++ {
 		result, err := server.repository.ListRecommendations(ctx, repository.ListOptions{
-			Page: page, PageSize: savingsPageSize, Namespace: namespace, LatestOnly: true, Sort: "createdAt", Order: "desc",
+			Page: page, PageSize: savingsPageSize, Namespace: namespace, Filter: filter, LatestOnly: true, Sort: "createdAt", Order: "desc",
 		})
 		if err != nil {
 			return nil, savingsSummary{}, err
@@ -419,8 +432,9 @@ func (server *apiServer) computeSavings(ctx context.Context, namespace string) (
 				Stage: savingsStageTheoretical, Stale: stale, Approvable: approvable, EligibilityReason: eligibilityReason,
 				VerificationStatus: "not_checked", Currency: server.config.CostCurrency, CreatedAt: record.CreatedAt,
 			}
-			currentCost, source, priced := server.monthlyCost(ctx, record.Namespace, record.CurrentCPURequestMilli, record.CurrentMemoryRequestBytes, record.Replicas)
-			recommendedCost, _, _ := server.monthlyCost(ctx, record.Namespace, record.CPURequestMilli, record.MemoryRequestBytes, record.Replicas)
+			rates := server.pricer.Prices(ctx, record.Namespace)
+			currentCost, source, priced := allocationCost(rates, record.CurrentCPURequestMilli, record.CurrentMemoryRequestBytes, record.Replicas)
+			recommendedCost, _, _ := allocationCost(rates, record.CPURequestMilli, record.MemoryRequestBytes, record.Replicas)
 			switch {
 			case record.Replicas <= 0:
 				item.CostUnavailableReason = "the recorded replica snapshot is zero or unavailable; KubeRight will not assume one replica"
@@ -537,7 +551,7 @@ func (server *apiServer) savings(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	items, summary, err := server.computeSavings(r.Context(), namespace)
+	items, summary, err := server.computeSavings(r.Context(), namespace, r.URL.Query().Get("filter"))
 	if err != nil {
 		server.repositoryFailure(w, r, "compute savings", err)
 		return
@@ -918,7 +932,7 @@ func (server *apiServer) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	body["recommendations"] = recommendations
 	if server.config.CostConfigured() {
-		if _, summary, savingsErr := server.computeSavings(ctx, ""); savingsErr == nil {
+		if _, summary, savingsErr := server.computeSavings(ctx, "", ""); savingsErr == nil {
 			body["estimatedMonthlySavings"] = summary.EstimatedMonthlySavings
 			body["approvedMonthlySavings"] = summary.ApprovedMonthlySavings
 			body["currency"] = summary.Currency
@@ -987,7 +1001,7 @@ func upstreamHost(raw string) string {
 }
 
 // parseForecastWindow bounds a forecast's lookback: 48 hours to 30 days at
-// hourly steps, and up to 180 days at daily steps, so a 90-day horizon can
+// 15-minute or hourly steps, and up to 180 days at daily steps, so a 90-day horizon can
 // be backed by as much history as it reaches ahead.
 func parseForecastWindow(raw string, fallback, step time.Duration) (time.Duration, error) {
 	window := fallback
@@ -1002,7 +1016,7 @@ func parseForecastWindow(raw string, fallback, step time.Duration) (time.Duratio
 	if step >= 24*time.Hour {
 		maximum = 180 * 24 * time.Hour
 	}
-	if window < 48*time.Hour || window > maximum || window/step+1 > config.MaximumQueryPoints {
+	if window < 48*time.Hour || window > maximum || window/step+1 > min(config.MaximumQueryPoints, maximumForecastInput) {
 		return 0, fmt.Errorf("window must be between 48h and %s at %s steps", maximum, step)
 	}
 	return window, nil

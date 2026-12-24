@@ -1,6 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
 import { Alert, Box, Card, CardContent, Chip, Skeleton, Typography } from '@mui/material'
-import { api, type CollectionEnvelope, type SavingsSummary } from '../api'
+import type { SavingsSummary } from '../api'
 import { DataPage } from '../components/DataPage'
 import { formatCurrency } from '../format'
 
@@ -25,13 +24,8 @@ const customColumns = {
   },
 }
 
-function SummaryCards() {
-  const query = useQuery({
-    queryKey: ['resource', 'savings-summary'],
-    queryFn: ({ signal }) => api.get<CollectionEnvelope & { summary?: SavingsSummary }>('/api/v1/savings?page=1&pageSize=1', { signal }),
-  })
-  const summary = query.data?.summary
-  if (!query.isLoading && !summary) return null
+function SummaryCards({ summary, loading }: { summary?: SavingsSummary; loading: boolean }) {
+  if (!loading && !summary) return null
   const cards = [
     { label: 'Theoretical', value: summary?.theoreticalMonthlyChange, note: 'Every priced, latest non-rejected model result, including stale advice' },
     { label: 'Recommended', value: summary?.recommendedMonthlyChange, note: 'Fresh advice that passed the approval-safety checks' },
@@ -46,7 +40,7 @@ function SummaryCards() {
           <Card key={card.label}>
             <CardContent>
               <Typography color="text.secondary">{card.label}</Typography>
-              {query.isLoading || card.value === undefined ? <Skeleton width="50%" height={56} /> : (
+              {loading || card.value === undefined ? <Skeleton width="50%" height={56} /> : (
                 <Typography variant="h4" sx={{ mt: 1 }}>{formatCurrency(card.value, summary?.currency)}</Typography>
               )}
               <Typography variant="caption" color="text.secondary">{card.note}. Positive values are modeled reductions; negative values are increases.</Typography>
@@ -74,7 +68,7 @@ function SummaryCards() {
 export function Savings({ title, description }: { title: string; description: string }) {
   return (
     <DataPage title={title} description={description} endpoint="/api/v1/savings" columnKeys={columns} customColumns={customColumns} hideSort>
-      <SummaryCards />
+      {(data, loading) => <SummaryCards summary={data?.summary as SavingsSummary | undefined} loading={loading} />}
     </DataPage>
   )
 }

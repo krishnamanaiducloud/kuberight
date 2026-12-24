@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, type ReactNode } from 'react'
+import { useDeferredValue, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -52,8 +52,8 @@ type DataPageProps = {
   columnKeys?: readonly string[]
   /** Header controls, such as a create button. */
   actions?: ReactNode
-  /** Content between the header and the table, such as summary cards. */
-  children?: ReactNode
+  /** A summary can read the same filtered response as the table. */
+  children?: ReactNode | ((data: CollectionEnvelope | undefined, loading: boolean) => ReactNode)
   onRowClick?: (item: ApiRecord) => void
   hideSort?: boolean
   /** Adds a namespace boundary. Required mode waits for an explicit namespace or fleet-wide choice. */
@@ -61,7 +61,7 @@ type DataPageProps = {
   /** Derived cells that are not literal API response fields. */
   customColumns?: Record<string, CustomColumn>
   /** Adds a checkbox column keyed by each record's id. */
-  selection?: { selected: ReadonlySet<string>; onChange: (next: Set<string>) => void; isSelectable?: (item: ApiRecord) => boolean }
+  selection?: { selected: ReadonlySet<string>; onChange: (next: Set<string>) => void; isSelectable?: (item: ApiRecord) => boolean; disabled?: boolean }
 }
 
 export function DataPage({ title, description, endpoint, columnKeys, actions, children, onRowClick, hideSort, namespaceScope, customColumns, selection }: DataPageProps) {
@@ -75,7 +75,7 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
   const sort = allowedSorts.includes(requestedSort) ? requestedSort : defaultSort
   const requestedPage = Number(searchParams.get('page') ?? '1')
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
-  const namespace = searchParams.get('namespace') ?? ''
+  const namespace = searchParams.get('namespace')?.trim() ?? ''
   const allNamespaces = searchParams.get('scope') === 'all'
   const scopeReady = namespaceScope !== 'required' || namespace !== '' || allNamespaces
   const pageSize = 25
@@ -83,7 +83,7 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
   queryParameters.set('page', String(page))
   queryParameters.set('pageSize', String(pageSize))
   queryParameters.set('filter', deferredSearch)
-  queryParameters.set('sort', sort)
+  if (!hideSort) queryParameters.set('sort', sort)
   if (namespace) queryParameters.set('namespace', namespace)
   const queryPath = `${endpoint}${endpoint.includes('?') ? '&' : '?'}${queryParameters.toString()}`
   const query = useQuery({
@@ -92,10 +92,24 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
     enabled: scopeReady,
     retry: (count, error) => !(error instanceof ApiError && error.status === 403) && count < 2,
   })
-  const data = query.data
+  const accessDenied = query.error instanceof ApiError && [401, 403].includes(query.error.status)
+  const data = scopeReady && !accessDenied ? query.data : undefined
   const items = useMemo(() => data?.items ?? [], [data?.items])
   const columns = useMemo(() => deriveColumns(items, columnKeys, customColumns), [items, columnKeys, customColumns])
   const selectableItems = useMemo(() => selection ? items.filter((item) => selection.isSelectable?.(item) ?? true) : [], [items, selection])
+  const selectionUnavailable = !scopeReady || search !== deferredSearch || query.isFetching || query.isError || data?.status?.available === false
+  const previousPath = useRef(queryPath)
+  // A batch always belongs to the currently visible page. Also discard it when a
+  // refresh removes a selected record or changes its eligibility.
+  useLayoutEffect(() => {
+    const changed = previousPath.current !== queryPath
+    previousPath.current = queryPath
+    if (!selection?.selected.size) return
+    const visible = new Set(selectableItems.map((item) => String(item.id)))
+    if (changed || selectionUnavailable || [...selection.selected].some((id) => !visible.has(id))) {
+      selection.onChange(new Set())
+    }
+  }, [selection, queryPath, selectionUnavailable, selectableItems])
   const total = data?.pagination?.total ?? items.length
   const pages = Math.max(1, Math.ceil(total / (data?.pagination?.pageSize ?? pageSize)))
   const currency = data?.summary?.currency
@@ -170,14 +184,14 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
           </CardContent>
         </Card>
       )}
-      {query.error && <Box sx={{ mb: 2 }}><RequestAlert error={query.error} resource={title.toLowerCase()} namespaceScoped={Boolean(namespaceScope)} onRetry={() => void query.refetch()} /></Box>}
+      {scopeReady && query.error && <Box sx={{ mb: 2 }}><RequestAlert error={query.error} resource={title.toLowerCase()} namespaceScoped={Boolean(namespaceScope)} onRetry={() => void query.refetch()} /></Box>}
       {data?.status && (data.status.available === false || data.status.reason) && (
         <Alert severity={data.status.available === false ? 'info' : 'warning'} sx={{ mb: 2 }}>
           <strong>{data.status.available === false ? 'Provider unavailable.' : 'Provider warning.'}</strong> {data.status.reason ?? 'This integration has not confirmed any data.'}
         </Alert>
       )}
 
-      {children}
+      {typeof children === 'function' ? children(data, query.isLoading) : children}
 
       {!scopeReady ? (
         <Alert severity="info">
@@ -212,14 +226,8 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
               <CircularProgress size={28} variant="determinate" value={100} aria-hidden="true" aria-label={undefined} sx={{ color: 'text.secondary', mb: 2 }} />
               <Typography variant="h6">No records</Typography>
               <Typography color="text.secondary">KubeRight will not substitute demo data for a missing or empty provider response.</Typography>
-              {(search || namespace) && <Button sx={{ mt: 1 }} onClick={() => {
-                setSearchParams((current) => {
-                  const next = new URLSearchParams(current)
-                  next.delete('q')
-                  next.delete('page')
-                  return next
-                }, { replace: true })
-              }}>Clear search</Button>}
+              {search && <Button sx={{ mt: 1 }} onClick={() => updateSearchParam('q')}>Clear search</Button>}
+              {page > 1 && <Button sx={{ mt: 1 }} onClick={() => updateSearchParam('page')}>First page</Button>}
             </Box>
           ) : (
             <TableContainer>
@@ -232,7 +240,7 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
                         slotProps={{ input: { 'aria-label': 'Select all on this page' } }}
                         checked={selectableItems.length > 0 && selectableItems.every((item) => selection.selected.has(String(item.id)))}
                         indeterminate={selectableItems.some((item) => selection.selected.has(String(item.id))) && !selectableItems.every((item) => selection.selected.has(String(item.id)))}
-                        disabled={selectableItems.length === 0}
+                        disabled={selection.disabled || selectionUnavailable || selectableItems.length === 0}
                         onChange={(event) => {
                           const next = new Set(selection.selected)
                           selectableItems.forEach((item) => { if (event.target.checked) next.add(String(item.id)); else next.delete(String(item.id)) })
@@ -249,7 +257,12 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
                       key={String(item.id ?? item.uid ?? `${page}-${index}`)}
                       hover
                       onClick={onRowClick ? () => onRowClick(item) : undefined}
-                      onKeyDown={onRowClick ? (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onRowClick(item) } } : undefined}
+                      onKeyDown={onRowClick ? (event) => {
+                        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                          event.preventDefault()
+                          onRowClick(item)
+                        }
+                      } : undefined}
                       tabIndex={onRowClick ? 0 : undefined}
                       sx={onRowClick ? { cursor: 'pointer' } : undefined}
                     >
@@ -259,7 +272,7 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
                             size="small"
                             slotProps={{ input: { 'aria-label': `Select ${String(item.workload ?? item.name ?? item.id)}` } }}
                             checked={selection.selected.has(String(item.id))}
-                            disabled={!(selection.isSelectable?.(item) ?? true)}
+                            disabled={selection.disabled || selectionUnavailable || !selectableItems.includes(item)}
                             onChange={(event) => {
                               const next = new Set(selection.selected)
                               if (event.target.checked) next.add(String(item.id)); else next.delete(String(item.id))

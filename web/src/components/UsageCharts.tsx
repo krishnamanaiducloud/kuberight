@@ -57,7 +57,7 @@ export function UsageCharts({ subject, usageWindow }: { subject: Subject; usageW
   ]
   return (
     <Stack sx={{ gap: 2 }}>
-      {query.isFetching && <LinearProgress />}
+      {query.isFetching && <LinearProgress aria-label="Loading usage history" />}
       {query.error && <Alert severity="error">{query.error instanceof ApiError ? query.error.message : 'Usage history could not be loaded.'}</Alert>}
       {data?.status && (data.status.available === false || data.status.reason) && <Alert severity="info">{data.status.reason}</Alert>}
       {data && data.status.available && (

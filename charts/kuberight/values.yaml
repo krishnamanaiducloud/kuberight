@@ -52,6 +52,9 @@ database:
   enabled: false
   existingSecret: ""
   key: url
+  # Optional dedicated Secret containing a public ca.crt. Both connection URLs
+  # must set sslmode=verify-full&sslrootcert=/etc/kuberight/database-ca/ca.crt.
+  caSecret: ""
   # Run a bounded pre-install/pre-upgrade Job that applies embedded,
   # checksummed migrations under an advisory lock. Serving pods always verify
   # the schema and never execute DDL. When false, installation succeeds only

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Tab, Tabs, TextField, Typography,
@@ -25,20 +26,48 @@ const evidenceColumns = {
 
 type Outcome = { succeeded: number; failures: string[] }
 
-/** Fetches the newest approved recommendation for every container. */
-async function approvedRecommendations(): Promise<RecommendationRecord[]> {
+/** Fetch only complete, approved results for the chosen namespace and search. */
+async function approvedRecommendations(namespace: string, filter: string, signal: AbortSignal): Promise<RecommendationRecord[]> {
+  const params = new URLSearchParams({ reviewStatus: 'approved', latest: 'true', pageSize: '200' })
+  if (namespace) params.set('namespace', namespace)
+  if (filter) params.set('filter', filter)
   const records: RecommendationRecord[] = []
+  let total: number | undefined
   for (let page = 1; page <= 50; page++) {
-    const result = await api.get<{ items: RecommendationRecord[]; pagination: { total: number } }>(`/api/v1/recommendations?reviewStatus=approved&latest=true&pageSize=200&page=${page}`)
+    params.set('page', String(page))
+    const result = await api.get<{ items: RecommendationRecord[]; pagination: { total: number }; status?: { available: boolean } }>(
+      `/api/v1/recommendations?${params}`, { signal },
+    )
+    total ??= result.pagination.total
+    if (result.status?.available === false || result.pagination.total !== total ||
+        result.items.some((item) => item.reviewStatus !== 'approved' || (namespace && item.namespace !== namespace))) {
+      throw new Error('Approved results changed or do not match the requested scope. Refresh and retry.')
+    }
     records.push(...result.items)
-    if (records.length >= result.pagination.total || result.items.length === 0) break
+    if (records.length === total && new Set(records.map((item) => item.id)).size === total) return records
+    if (records.length >= total || result.items.length === 0) break
   }
-  return records
+  throw new Error('The approved export is incomplete. Narrow the search and retry.')
 }
 
-export function Approvals({ title, description }: { title: string; description: string }) {
+type ApprovalsProps = { title: string; description: string }
+type ReviewStatus = (typeof statuses)[number]['value']
+
+export function Approvals(props: ApprovalsProps) {
+  const [params] = useSearchParams()
+  const namespace = params.get('namespace')?.trim() ?? ''
+  const scopeReady = Boolean(namespace) || params.get('scope') === 'all'
+  const status = statuses.find(({ value }) => value === params.get('reviewStatus'))?.value ?? 'pending'
+  // Drawers, rejection drafts and in-flight results belong to just one queue.
+  return <ReviewQueue key={`${status}:${namespace}:${scopeReady}`} {...props} namespace={namespace} scopeReady={scopeReady} status={status} />
+}
+
+function ReviewQueue({ title, description, namespace, scopeReady, status }: ApprovalsProps & {
+  namespace: string; scopeReady: boolean; status: ReviewStatus
+}) {
   const client = useQueryClient()
-  const [status, setStatus] = useState<(typeof statuses)[number]['value']>('pending')
+  const [params, setParams] = useSearchParams()
+  const filter = params.get('q') ?? ''
   const [selected, setSelected] = useState<string>()
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [rejecting, setRejecting] = useState(false)
@@ -46,6 +75,15 @@ export function Approvals({ title, description }: { title: string; description: 
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<Outcome>()
   const [exportError, setExportError] = useState<string>()
+  const [exporting, setExporting] = useState(false)
+  const activeExport = useRef<AbortController | null>(null)
+  useLayoutEffect(() => () => activeExport.current?.abort(), [namespace, filter, scopeReady])
+
+  const cancelRejection = () => {
+    if (busy) return
+    setRejecting(false)
+    setComment('')
+  }
 
   const review = async (decision: 'approve' | 'reject') => {
     setBusy(true)
@@ -53,7 +91,8 @@ export function Approvals({ title, description }: { title: string; description: 
     const result: Outcome = { succeeded: 0, failures: [] }
     for (const id of checked) {
       try {
-        await api.post(`/api/v1/recommendations/${id}/review`, { decision, comment: comment.trim() })
+        await api.post(`/api/v1/recommendations/${id}/review`, { decision, comment: decision === 'reject' ? comment.trim() : '' })
+        void client.invalidateQueries({ queryKey: ['recommendation', id] })
         result.succeeded++
       } catch (error) {
         result.failures.push(error instanceof ApiError ? error.message : `${id}: request failed`)
@@ -69,16 +108,29 @@ export function Approvals({ title, description }: { title: string; description: 
   }
 
   const exportApproved = async () => {
+    if (!scopeReady || exporting) return
+    const controller = new AbortController()
+    activeExport.current = controller
+    setExporting(true)
     setExportError(undefined)
     try {
-      const records = await approvedRecommendations()
+      const records = await approvedRecommendations(namespace, filter, controller.signal)
+      if (controller.signal.aborted) return
       if (records.length === 0) {
         setExportError('There are no approved recommendations to export.')
         return
       }
-      downloadText('kuberight-approved-patches.yaml', yamlPatch(records))
+      const patches = yamlPatch(records)
+      if (!patches) {
+        setExportError('None of the approved workloads support YAML patch export.')
+        return
+      }
+      downloadText('kuberight-approved-patches.yaml', patches)
     } catch (error) {
-      setExportError(error instanceof ApiError ? error.message : 'Approved recommendations could not be exported.')
+      if (!controller.signal.aborted) setExportError(error instanceof Error ? error.message : 'Approved recommendations could not be exported.')
+    } finally {
+      activeExport.current = null
+      setExporting(false)
     }
   }
 
@@ -87,7 +139,6 @@ export function Approvals({ title, description }: { title: string; description: 
   return (
     <>
       <DataPage
-        key={status}
         title={title}
         description={description}
         endpoint={`/api/v1/approvals?reviewStatus=${status}`}
@@ -97,13 +148,28 @@ export function Approvals({ title, description }: { title: string; description: 
         onRowClick={(item) => setSelected(String(item.id))}
         selection={status === 'pending' ? {
           selected: checked,
-          onChange: setChecked,
-          isSelectable: (item) => recommendationEvidenceState(evidenceRecordFromRow(item)).canApprove,
+          disabled: busy,
+          onChange: (next) => {
+            if (!next.size) cancelRejection()
+            setChecked(next)
+          },
+          isSelectable: (item) => {
+            const assessment = item.assessment as RecommendationRecord['assessment']
+            return item.reviewStatus === 'pending' && (!namespace || item.namespace === namespace) &&
+              (!assessment || assessment.status === 'recommend') &&
+              recommendationEvidenceState(evidenceRecordFromRow(item)).canApprove
+          },
         } : undefined}
-        actions={<Button startIcon={<FileDownloadOutlined />} onClick={() => void exportApproved()}>Export approved</Button>}
+        actions={<Button disabled={!scopeReady || exporting || busy} startIcon={<FileDownloadOutlined />} onClick={() => void exportApproved()}>Export approved</Button>}
       >
         <Box sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
-          <Tabs value={status} onChange={(_, next) => { setStatus(next); setChecked(new Set()) }} variant="scrollable" allowScrollButtonsMobile aria-label="Review status">
+          <Tabs value={status} onChange={(_, next) => {
+            const firstPage = new URLSearchParams(params)
+            firstPage.delete('page')
+            if (next === 'pending') firstPage.delete('reviewStatus')
+            else firstPage.set('reviewStatus', next)
+            setParams(firstPage, { replace: true })
+          }} variant="scrollable" allowScrollButtonsMobile aria-label="Review status">
             {statuses.map((item) => <Tab key={item.value} value={item.value} label={item.label} />)}
           </Tabs>
         </Box>
@@ -122,15 +188,15 @@ export function Approvals({ title, description }: { title: string; description: 
             <Button disabled={busy} onClick={() => setChecked(new Set())}>Clear</Button>
           </Stack>
         )}
-        {status === 'pending' && <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>Expired or unverifiable Prometheus recommendations cannot be selected for approval. Open a row to inspect its evidence and regenerate it.</Alert>}
+        {status === 'pending' && <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>Expired or unverifiable Prometheus recommendations cannot be selected for approval. Assessments must also allow approval. Open a row to inspect its evidence and regenerate it.</Alert>}
       </DataPage>
-      <Dialog open={rejecting} onClose={() => !busy && setRejecting(false)} fullWidth maxWidth="sm">
+      <Dialog open={rejecting} onClose={cancelRejection} fullWidth maxWidth="sm">
         <DialogTitle>Reject {checked.size} recommendation{checked.size === 1 ? '' : 's'}</DialogTitle>
         <DialogContent>
           <TextField autoFocus fullWidth multiline minRows={3} label="Reason" helperText="Recorded with each rejection in the audit trail" value={comment} onChange={(event) => setComment(event.target.value)} slotProps={{ htmlInput: { maxLength: 1024 } }} sx={{ mt: 1 }} />
         </DialogContent>
         <DialogActions>
-          <Button disabled={busy} onClick={() => setRejecting(false)}>Cancel</Button>
+          <Button disabled={busy} onClick={cancelRejection}>Cancel</Button>
           <Button color="error" variant="contained" disabled={busy || comment.trim() === ''} onClick={() => void review('reject')}>Reject</Button>
         </DialogActions>
       </Dialog>

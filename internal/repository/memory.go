@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -293,12 +292,16 @@ func (memory *Memory) ListRecommendations(ctx context.Context, options ListOptio
 	filter := strings.ToLower(strings.TrimSpace(options.Filter))
 	seen := make(map[string]struct{})
 	memory.mu.RLock()
-	filtered := make([]RecommendationRecord, 0, len(memory.state.records))
+	defer memory.mu.RUnlock()
+	// A subject history lookup usually matches a few rows in a much larger
+	// fleet. Sort references under the read lock and copy only the requested
+	// page. Neither the backing store nor other pages escape to the caller.
+	filtered := make([]*RecommendationRecord, 0, min(options.PageSize, len(memory.state.records)))
 	// Iterate newest first so LatestOnly keeps the most recent record.
 	for index := len(memory.state.records) - 1; index >= 0; index-- {
-		record := memory.state.records[index].record
+		record := &memory.state.records[index].record
 		if options.LatestOnly {
-			key := latestKey(record)
+			key := latestKey(*record)
 			if _, duplicate := seen[key]; duplicate {
 				continue
 			}
@@ -316,36 +319,39 @@ func (memory *Memory) ListRecommendations(ctx context.Context, options ListOptio
 			!strings.Contains(strings.ToLower(record.Container), filter) {
 			continue
 		}
-		filtered = append(filtered, cloneRecord(record))
+		filtered = append(filtered, record)
 	}
-	memory.mu.RUnlock()
 
-	sort.SliceStable(filtered, func(left, right int) bool {
+	slices.SortStableFunc(filtered, func(left, right *RecommendationRecord) int {
 		comparison := 0
 		switch options.Sort {
 		case "namespace":
-			comparison = cmp.Compare(filtered[left].Namespace, filtered[right].Namespace)
+			comparison = cmp.Compare(left.Namespace, right.Namespace)
 		case "workload":
-			comparison = cmp.Compare(filtered[left].Workload, filtered[right].Workload)
+			comparison = cmp.Compare(left.Workload, right.Workload)
 		case "confidence":
-			comparison = cmp.Compare(filtered[left].ConfidenceScore, filtered[right].ConfidenceScore)
+			comparison = cmp.Compare(left.ConfidenceScore, right.ConfidenceScore)
 		case "risk":
-			comparison = cmp.Compare(levelRank(filtered[left].Risk), levelRank(filtered[right].Risk))
+			comparison = cmp.Compare(levelRank(left.Risk), levelRank(right.Risk))
 		default:
-			comparison = filtered[left].CreatedAt.Compare(filtered[right].CreatedAt)
+			comparison = left.CreatedAt.Compare(right.CreatedAt)
 		}
 		if comparison == 0 {
-			comparison = cmp.Compare(filtered[left].ID, filtered[right].ID)
+			comparison = cmp.Compare(left.ID, right.ID)
 		}
 		if options.Order == "asc" {
-			return comparison < 0
+			return comparison
 		}
-		return comparison > 0
+		return -comparison
 	})
 
 	start := min((options.Page-1)*options.PageSize, len(filtered))
 	end := min(start+options.PageSize, len(filtered))
-	return ListResult{Items: filtered[start:end], Page: options.Page, PageSize: options.PageSize, Total: len(filtered)}, nil
+	items := make([]RecommendationRecord, end-start)
+	for i, record := range filtered[start:end] {
+		items[i] = cloneRecord(*record)
+	}
+	return ListResult{Items: items, Page: options.Page, PageSize: options.PageSize, Total: len(filtered)}, nil
 }
 
 func (memory *Memory) AppendAuditEvent(ctx context.Context, event AuditEvent) error {
@@ -378,6 +384,10 @@ func (memory *Memory) appendAudit(event AuditEvent) error {
 }
 
 func (memory *Memory) ListAuditEvents(ctx context.Context, page, pageSize int) (AuditListResult, error) {
+	return memory.SearchAuditEvents(ctx, page, pageSize, "")
+}
+
+func (memory *Memory) SearchAuditEvents(ctx context.Context, page, pageSize int, filter string) (AuditListResult, error) {
 	if err := ctx.Err(); err != nil {
 		return AuditListResult{}, err
 	}
@@ -386,6 +396,23 @@ func (memory *Memory) ListAuditEvents(ctx context.Context, page, pageSize int) (
 	}
 	memory.mu.RLock()
 	defer memory.mu.RUnlock()
+	if filter = strings.ToLower(strings.TrimSpace(filter)); filter != "" {
+		start := (page - 1) * pageSize
+		result := AuditListResult{Items: []AuditEvent{}, Page: page, PageSize: pageSize}
+		for index := len(memory.state.audit) - 1; index >= 0; index-- {
+			event := memory.state.audit[index]
+			for _, field := range []string{event.ID, event.Actor, event.Action, event.Resource, event.Namespace, event.Outcome, event.RequestID} {
+				if strings.Contains(strings.ToLower(field), filter) {
+					if result.Total >= start && len(result.Items) < pageSize {
+						result.Items = append(result.Items, event)
+					}
+					result.Total++
+					break
+				}
+			}
+		}
+		return result, nil
+	}
 	total := len(memory.state.audit)
 	start := min((page-1)*pageSize, total)
 	end := min(start+pageSize, total)

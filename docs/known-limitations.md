@@ -67,3 +67,81 @@ This list describes the current implementation, not planned behavior. KubeRight 
 - The OpenAPI file is checked against the routes in CI but is not served by the API.
 - The chart requires Kubernetes 1.35 or later. Versions other than those tested in CI are unverified.
 - The `/api/v1` compatibility policy is in the README. After the first release tag, CI runs `scripts/check-openapi-compat.py` against the newest earlier release reachable from `main`. It checks contract shape, not behavior or semantic changes, so release review remains required.
+
+## Measuring recommendation safety
+
+### Reading an assessment
+
+KubeRight queries Prometheus for resource counters and working-set samples,
+attributes them to the owners of the selected workload and resolves its current
+configuration through the Kubernetes API. Inspect the workload generation,
+container, time window, desired replicas and coverage before comparing runs.
+The service never edits workloads. A human or external test harness owns
+all changes to resource settings.
+
+* CPU usage is a rate in cores multiplied by 1,000. A throttling ratio uses
+  throttled CFS scheduling periods divided by total periods. Both counters need
+  paired observations with a positive denominator. A measured zero numerator
+  differs from a missing sample. The interval P95 can hide a short burst.
+  Inspect the maximum alongside the mean and P95.
+* Memory sizing uses working-set bytes. RSS, cache and total usage measure
+  different aspects of memory. Use 1,048,576 bytes per MiB and 1,073,741,824
+  bytes per GiB. A rising working set can reflect warm-up, garbage collection,
+  traffic or caching. A projected crossing of a configured limit is uncertain.
+  Verify a suspected leak with runtime diagnostics.
+* Missing replicas, mismatched identities or incomplete termination history
+  can prevent a reduction. Exit code 137 alone cannot prove OOM. Compare the
+  pod UID, termination reason, restarts and cgroup memory events. Investigate
+  missing telemetry before changing requests or limits.
+* A hold, insufficient evidence, high risk or no material change is a reason
+  to keep the original configuration. A recommendation still requires
+  review. HPA utilization depends on the request, so changing requests can
+  also change the replica count.
+
+### Evaluating predictions
+
+The sizing replay trains on the initial 70% of paired observations and checks
+the remaining samples. Full-window events and forecasts cannot inform this
+historical decision. The actual recommendation retains current safety checks.
+A deployment can change memory independently of CPU.
+
+The forecast engine evaluates earlier training folds with their own
+preprocessing and keeps a later holdout for scoring. Use the 15-minute step
+for 15- and 30-minute horizons. Longer horizons require correspondingly
+longer histories. Check sample count, horizon, mean absolute error, bias
+and interval coverage. WAPE is total absolute error divided by total
+absolute observations. Zero total usage makes WAPE undefined. Confidence
+describes evidence quality and cannot substitute for measured error.
+
+### Testing cost and impact
+
+Monthly requested cost uses 730 hours times the measured replica count times
+the sum of CPU cores times the core-hour price and requested GiB times the
+GiB-hour price. Compare both configurations with one price snapshot. Annual
+projection assumes twelve identical months. Incomplete prices and missing
+replica counts must not create savings. An OpenCost blend uses matched
+resource-hours and charges. Check the reported price source.
+
+Before applying an eligible recommendation, copy the workload into an
+isolated namespace, preserve workload data, warm-up and offered traffic,
+and compare repeated trials against the original. Record confidence
+intervals, latency percentiles, throughput, errors, throttling, OOM events,
+restarts and replica counts. A shorter request alone does not demonstrate
+a lower bill. Node consolidation depends on constraints and verified billing
+requires provider data.
+
+### Reproducing deterministic checks
+
+```bash
+go test -count=1 -race ./internal/usage ./internal/optimizer ./internal/forecast ./internal/benchmark ./internal/pricing ./internal/httpapi
+bash scripts/attribution-replay.sh
+python3 scripts/verify-openapi-contract.py
+npm ci --prefix web
+npm test --prefix web
+npm run test:e2e --prefix web -- --retries=0
+```
+
+Use the configured PostgreSQL test URL for the full repository suite.
+The attribution replay needs Prometheus and promtool on PATH. Keep live,
+historical and synthetic evidence separate. Synthetic traces cannot validate
+a production service-level objective.

@@ -12,6 +12,13 @@ action.
 > and [known limitations](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/known-limitations.md)
 > before evaluation. This chart release does not mean production certification.
 
+## Candidate versions
+
+This source packages chart `0.1.0-rc.15.1` for app `0.1.0-rc.15`.
+For local validation, load the candidate image into the isolated cluster and
+override `image.repository` and `image.digest` with the verified image.
+Do not use the older public image to evaluate the candidate chart.
+
 ## Prerequisites
 
 - Kubernetes **1.35 or newer**. OpenShift is supported through the supplied

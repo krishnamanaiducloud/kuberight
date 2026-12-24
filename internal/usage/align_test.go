@@ -52,3 +52,15 @@ func TestAlignPointsLeavesPairedOrDisjointSeriesUnchanged(t *testing.T) {
 		t.Fatalf("disjoint series changed: folded=%d", folded)
 	}
 }
+
+func TestPairedTimestampsAvoidPerRequestAlignmentMaps(t *testing.T) {
+	cpu, memory := Series{}, Series{}
+	for i := range 2016 {
+		at := time.Unix(300*int64(i), 0).UTC()
+		cpu.Points = append(cpu.Points, Point{Timestamp: at, Value: 20})
+		memory.Points = append(memory.Points, Point{Timestamp: at, Value: 200 << 20})
+	}
+	if allocations := testing.AllocsPerRun(5, func() { _, _, _ = AlignPoints(cpu, memory) }); allocations != 0 {
+		t.Fatalf("already paired week allocated %.0f times per call", allocations)
+	}
+}

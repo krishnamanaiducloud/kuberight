@@ -9,12 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 )
 
 const (
+	// MissingCPUThrottlingIssue identifies incomplete CFS coverage for a
+	// limited container in both live and caller-supplied attribution.
+	MissingCPUThrottlingIssue = "CPU throttling could not be verified for every limited replica"
+
 	maxSamples     = 100_000
 	maxCPUMilli    = int64(1_000_000_000)
 	maxMemoryBytes = int64(math.MaxInt64 / 4)
@@ -29,7 +34,9 @@ const (
 // It is stored with every recommendation so decisions remain reproducible.
 // v2 adds dynamic safety margins, quantity rounding, forecast-aware sizing,
 // QoS protection, LimitRange adjustment, and the assessment verdict.
-const AlgorithmVersion = "kuberight-optimizer/v2"
+// v3 isolates historical sizing from full-window evidence and protects
+// brief severe throttling, recurring spikes and incomplete observations.
+const AlgorithmVersion = "kuberight-optimizer/v3"
 
 type AutoscalingContext struct {
 	HPAUtilizationBased bool `json:"hpaUtilizationBased,omitempty"`
@@ -240,6 +247,9 @@ type Input struct {
 	// ObservedCPUThrottlingPeakRatio is the P95 of per-interval throttling, so
 	// throttling concentrated in peak hours is not averaged away.
 	ObservedCPUThrottlingPeakRatio float64 `json:"observedCpuThrottlingPeakRatio,omitempty"`
+	// ObservedCPUThrottlingMaxRatio retains short, severe intervals that
+	// disappear from both the period-weighted share and the P95.
+	ObservedCPUThrottlingMaxRatio float64 `json:"observedCpuThrottlingMaxRatio,omitempty"`
 	// ObservedCPUPressureRatio is the mean share of time the container's
 	// tasks waited for CPU (PSI "some"), and the peak ratio its P95 over
 	// intervals. Availability is separate from the ratios so a missing PSI
@@ -291,6 +301,24 @@ type Input struct {
 	skipAssessment bool
 	// skipCandidates avoids recursion when a candidate profile re-sizes.
 	skipCandidates bool
+}
+
+// Older standalone callers provided a positive signal without an availability
+// flag. For attributed telemetry only the source can certify completeness.
+func (input Input) throttlingAvailable() bool {
+	return input.ObservedCPUThrottlingAvailable || input.ReplicaCoverage == nil && (input.ObservedCPUThrottlingRatio > 0 || input.ObservedCPUThrottlingPeakRatio > 0 || input.ObservedCPUThrottlingMaxRatio > 0)
+}
+
+func (input Input) cpuPressureAvailable() bool {
+	return input.ObservedCPUPressureAvailable || input.ReplicaCoverage == nil && (input.ObservedCPUPressureRatio > 0 || input.ObservedCPUPressurePeakRatio > 0)
+}
+
+func (input Input) memoryPressureAvailable() bool {
+	return input.ObservedMemoryPressureAvailable || input.ReplicaCoverage == nil && input.ObservedMemoryPressurePeakRatio > 0
+}
+
+func (input Input) throttled() bool {
+	return input.ObservedCPUThrottlingRatio >= throttlingThreshold || input.ObservedCPUThrottlingPeakRatio >= peakThrottlingThreshold || input.ObservedCPUThrottlingMaxRatio >= severePeakThrottlingThreshold
 }
 
 // Provenance makes a recommendation reproducible and allows consumers to
@@ -414,6 +442,7 @@ type Recommendation struct {
 	CPUThrottlingAvailable    bool        `json:"cpuThrottlingAvailable,omitempty"`
 	CPUThrottlingRatio        float64     `json:"cpuThrottlingRatio,omitempty"`
 	CPUThrottlingPeakRatio    float64     `json:"cpuThrottlingPeakRatio,omitempty"`
+	CPUThrottlingMaxRatio     float64     `json:"cpuThrottlingMaxRatio,omitempty"`
 	CPUPressureAvailable      bool        `json:"cpuPressureAvailable,omitempty"`
 	CPUPressureRatio          float64     `json:"cpuPressureRatio,omitempty"`
 	CPUPressurePeakRatio      float64     `json:"cpuPressurePeakRatio,omitempty"`
@@ -569,6 +598,9 @@ func validateInput(input Input, policy Policy) error {
 	}
 	if math.IsNaN(input.ObservedCPUThrottlingPeakRatio) || input.ObservedCPUThrottlingPeakRatio < 0 || input.ObservedCPUThrottlingPeakRatio > 1 {
 		return errors.New("CPU throttling peak ratio must be between 0 and 1")
+	}
+	if math.IsNaN(input.ObservedCPUThrottlingMaxRatio) || input.ObservedCPUThrottlingMaxRatio < 0 || input.ObservedCPUThrottlingMaxRatio > 1 {
+		return errors.New("CPU throttling maximum ratio must be between 0 and 1")
 	}
 	for _, ratio := range []float64{input.ObservedCPUPressureRatio, input.ObservedCPUPressurePeakRatio, input.ObservedMemoryPressurePeakRatio} {
 		if math.IsNaN(ratio) || ratio < 0 || ratio > 1 {
@@ -857,9 +889,25 @@ func Recommend(input Input) (Recommendation, error) {
 		quality.Sufficient = false
 		quality.Issues = append(quality.Issues, input.DataQualityIssues...)
 	}
-	if input.ReplicaCoverage != nil && !input.ReplicaCoverage.Complete {
-		quality.Sufficient = false
-		quality.Issues = append(quality.Issues, "exact per-replica metric coverage is incomplete")
+	if coverage := input.ReplicaCoverage; coverage != nil {
+		// Replica usage coverage alone cannot establish that the limited
+		// container had spare CPU. Preserve the legacy samples-only API.
+		if input.CPULimitMilli > 0 && !input.ObservedCPUThrottlingAvailable {
+			quality.Sufficient = false
+			if !slices.Contains(quality.Issues, MissingCPUThrottlingIssue) {
+				quality.Issues = append(quality.Issues, MissingCPUThrottlingIssue)
+			}
+		}
+		// Historical populations can scale during the observation window.
+		// For a current pod snapshot, also account for missing desired pods.
+		required := coverage.ActiveReplicas
+		if coverage.Attribution != "historical" {
+			required = max(required, int(coverage.ExpectedReplicas))
+		}
+		if !coverage.Complete || min(coverage.CPUObservedReplicas, coverage.MemoryObservedReplicas, coverage.ObservedReplicas) < required {
+			quality.Sufficient = false
+			quality.Issues = append(quality.Issues, "exact per-replica metric coverage is incomplete")
+		}
 	}
 	if len(input.CPUSamplesMilli) != len(input.MemorySamplesBytes) {
 		quality.Sufficient = false
@@ -900,7 +948,11 @@ func Recommend(input Input) (Recommendation, error) {
 	trends := Trends{CPU: Trend(input.CPUSamplesMilli, input.SampleIntervalSeconds), Memory: Trend(input.MemorySamplesBytes, input.SampleIntervalSeconds)}
 	if trends.Memory.Significant && trends.Memory.SlopePerDay > 0 {
 		memoryMaximumReduction = 0
-		warnings = append(warnings, fmt.Sprintf("memory grows %.1f%% per day (R² %.2f); memory was not reduced and is sized for %d days of growth; investigate a possible leak", trends.Memory.GrowthPerDayPercent, trends.Memory.RSquared, policy.TrendHorizonDays))
+		message := fmt.Sprintf("The full-window memory trend was +%.1f%% per day (R² %.2f). Sizing retains a %d-day growth allowance.", trends.Memory.GrowthPerDayPercent, trends.Memory.RSquared, policy.TrendHorizonDays)
+		if quality.Sufficient && !input.RecentRollout && input.ObservedContainerRestarts == 0 && continuingMemoryGrowth(input, trends.Memory) {
+			message += " Growth continues in the latest quarter. Investigate a possible leak alongside traffic, heap, and cache growth."
+		}
+		warnings = append(warnings, message)
 	}
 	if trends.CPU.Significant && trends.CPU.SlopePerDay > 0 {
 		warnings = append(warnings, fmt.Sprintf("CPU usage grows %.1f%% per day (R² %.2f); CPU is sized for %d days of growth", trends.CPU.GrowthPerDayPercent, trends.CPU.RSquared, policy.TrendHorizonDays))
@@ -956,12 +1008,20 @@ func Recommend(input Input) (Recommendation, error) {
 	// counts too, so throttling concentrated in busy hours is not averaged
 	// away. Usage that reached the limit is capped, so true demand is
 	// unknown and must not be read as headroom.
-	throttled := input.ObservedCPUThrottlingRatio >= throttlingThreshold || input.ObservedCPUThrottlingPeakRatio >= peakThrottlingThreshold
+	throttled := input.throttled()
 	pinned := input.CPULimitMilli > 0 && cpuStats.Max >= float64(input.CPULimitMilli)*pinnedLimitFraction
 	cpuMaximumReduction := maximumReduction
 	if throttled {
 		cpuMaximumReduction = 0
-		warnings = append(warnings, fmt.Sprintf("CPU was throttled in %.1f%% of scheduling periods overall and %.1f%% in peak intervals; CPU was not reduced", input.ObservedCPUThrottlingRatio*100, input.ObservedCPUThrottlingPeakRatio*100))
+		if input.ObservedCPUThrottlingMaxRatio >= severePeakThrottlingThreshold {
+			warnings = append(warnings, fmt.Sprintf("CPU was throttled in %.1f%% of scheduling periods in the worst observed interval. CPU was not reduced.", input.ObservedCPUThrottlingMaxRatio*100))
+		} else {
+			warnings = append(warnings, fmt.Sprintf("CPU was throttled in %.1f%% of scheduling periods overall and %.1f%% in peak intervals; CPU was not reduced", input.ObservedCPUThrottlingRatio*100, input.ObservedCPUThrottlingPeakRatio*100))
+		}
+	}
+	if regularSpikes && float64(cpuRequest) < cpuStats.Max {
+		cpuMaximumReduction = 0
+		warnings = append(warnings, "Repeated CPU spikes exceed the percentile-based request. CPU was not reduced.")
 	}
 	if pinned {
 		cpuMaximumReduction = 0
@@ -1023,7 +1083,9 @@ func Recommend(input Input) (Recommendation, error) {
 		// Spikes above the limit are throttled, so the limit keeps headroom
 		// above the largest observed spike.
 		cpuLimit = max(cpuLimit, min(int64(math.Ceil(cpuStats.Max*(1+cpuLimitPeakHeadroom))), policy.MaximumCPUMilli))
-		if throttled || pinned {
+		// An isolated severe interval blocks reductions. Only sustained or
+		// repeated throttling or pinned usage justifies raising the limit.
+		if input.ObservedCPUThrottlingRatio >= throttlingThreshold || input.ObservedCPUThrottlingPeakRatio >= peakThrottlingThreshold || pinned {
 			raise := 1.25
 			if input.ObservedCPUThrottlingRatio >= severeThrottlingThreshold || input.ObservedCPUThrottlingPeakRatio >= severePeakThrottlingThreshold {
 				raise = 1.5
@@ -1074,6 +1136,14 @@ func Recommend(input Input) (Recommendation, error) {
 		cpuRequest: min(RoundCPU(cpuRequest), policy.MaximumCPUMilli), cpuLimit: min(RoundCPU(cpuLimit), policy.MaximumCPUMilli),
 		memoryRequest: min(RoundMemory(memoryRequest), policy.MaximumMemoryBytes), memoryLimit: min(RoundMemory(memoryLimit), policy.MaximumMemoryBytes),
 	}
+	// Policy ceilings may be lower than an existing limit. They must not
+	// override the allowed reduction or cut a limit after an OOM.
+	if values.cpuLimit > 0 {
+		values.cpuLimit = max(values.cpuLimit, reductionFloor(input.CPULimitMilli, cpuMaximumReduction))
+	}
+	if values.memoryLimit > 0 {
+		values.memoryLimit = max(values.memoryLimit, reductionFloor(input.MemoryLimitBytes, memoryMaximumReduction))
+	}
 	if input.Autoscaling.VPAControlsCPU {
 		values.cpuRequest = input.CPURequestsMilli
 	}
@@ -1091,6 +1161,9 @@ func Recommend(input Input) (Recommendation, error) {
 	if !input.skipAssessment {
 		values, qos = protectQoS(input, values, policy.CPULimitStrategy == CPULimitRemove)
 		values, limitRangeChecks = applyLimitRanges(input, values)
+		if values.cpuLimit > policy.MaximumCPUMilli || values.memoryLimit > policy.MaximumMemoryBytes {
+			limitRangeChecks = append(limitRangeChecks, Check{Name: "Policy maximum", Status: CheckFail, Detail: "A safe limit exceeds the configured maximum. Review the policy ceiling before resizing."})
+		}
 		if qos.Protected {
 			warnings = append(warnings, "the pod is Guaranteed, so recommended requests equal limits to keep its QoS class")
 		}
@@ -1134,13 +1207,14 @@ func Recommend(input Input) (Recommendation, error) {
 		ConfidenceScore:           confidenceScore,
 		Risk:                      risk,
 		Burstable:                 burstable,
-		CPUThrottlingAvailable:    input.ObservedCPUThrottlingAvailable || input.ObservedCPUThrottlingRatio > 0 || input.ObservedCPUThrottlingPeakRatio > 0,
+		CPUThrottlingAvailable:    input.throttlingAvailable(),
 		CPUThrottlingRatio:        math.Round(input.ObservedCPUThrottlingRatio*10_000) / 10_000,
 		CPUThrottlingPeakRatio:    math.Round(input.ObservedCPUThrottlingPeakRatio*10_000) / 10_000,
-		CPUPressureAvailable:      input.ObservedCPUPressureAvailable || input.ObservedCPUPressureRatio > 0 || input.ObservedCPUPressurePeakRatio > 0,
+		CPUThrottlingMaxRatio:     math.Round(input.ObservedCPUThrottlingMaxRatio*10_000) / 10_000,
+		CPUPressureAvailable:      input.cpuPressureAvailable(),
 		CPUPressureRatio:          math.Round(input.ObservedCPUPressureRatio*10_000) / 10_000,
 		CPUPressurePeakRatio:      math.Round(input.ObservedCPUPressurePeakRatio*10_000) / 10_000,
-		MemoryPressureAvailable:   input.ObservedMemoryPressureAvailable || input.ObservedMemoryPressurePeakRatio > 0,
+		MemoryPressureAvailable:   input.memoryPressureAvailable(),
 		MemoryPressurePeakRatio:   math.Round(input.ObservedMemoryPressurePeakRatio*10_000) / 10_000,
 		CPULimitPinned:            pinned,
 		Spikes:                    spikes,

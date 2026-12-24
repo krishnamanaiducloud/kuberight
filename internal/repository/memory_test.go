@@ -13,6 +13,28 @@ func TestMemorySatisfiesStoreContract(t *testing.T) {
 	storetest.Run(t, func(*testing.T) repository.Store { return repository.NewMemory(100) })
 }
 
+func TestMemoryListKeepsOnlyTheRequestedPage(t *testing.T) {
+	store := repository.NewMemory(512)
+	for i := range 512 {
+		name := "other"
+		if i == 0 {
+			name = "target"
+		}
+		if _, _, err := store.CreateRecommendation(t.Context(), storetest.Recommendation("team", name, "api", "low"), repository.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		filter          string
+		total, returned int
+	}{{"target", 1, 1}, {"", 512, 10}, {"absent", 0, 0}} {
+		result, err := store.ListRecommendations(t.Context(), repository.ListOptions{Page: 1, PageSize: 10, Workload: tc.filter})
+		if err != nil || result.Items == nil || result.Total != tc.total || len(result.Items) != tc.returned || cap(result.Items) > 10 {
+			t.Errorf("filter %q retained %d records for a %d-row page (total %d, err %v)", tc.filter, cap(result.Items), len(result.Items), result.Total, err)
+		}
+	}
+}
+
 func TestMemoryEvictsOldestBoundedRecord(t *testing.T) {
 	ctx := context.Background()
 	memory := repository.NewMemory(2)

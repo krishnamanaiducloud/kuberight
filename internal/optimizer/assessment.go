@@ -160,6 +160,23 @@ type Savings struct {
 	MemoryBytes int64 `json:"memoryBytes"`
 }
 
+// CPUConstraint summarizes evidence that may make observed CPU demand lower
+// than the workload's unconstrained demand. Signals are reported separately;
+// this assessment does not infer a root cause from correlation.
+type CPUConstraint struct {
+	Status               string   `json:"status"`
+	Signals              []string `json:"signals"`
+	ThrottlingAvailable  bool     `json:"throttlingAvailable"`
+	ThrottlingRatio      float64  `json:"throttlingRatio"`
+	ThrottlingPeakRatio  float64  `json:"throttlingPeakRatio"`
+	ThrottlingMaxRatio   float64  `json:"throttlingMaxRatio,omitempty"`
+	PressureAvailable    bool     `json:"pressureAvailable"`
+	PressureRatio        float64  `json:"pressureRatio"`
+	PressurePeakRatio    float64  `json:"pressurePeakRatio"`
+	LimitSaturationKnown bool     `json:"limitSaturationKnown"`
+	LimitPinned          bool     `json:"limitPinned"`
+}
+
 // Assessment is the evidence and verdict for a recommendation.
 type Assessment struct {
 	Status          string            `json:"status"`
@@ -168,6 +185,7 @@ type Assessment struct {
 	Current         Quantities        `json:"current"`
 	Recommended     Quantities        `json:"recommended"`
 	SafetyMargins   SafetyMargins     `json:"safetyMargins"`
+	CPUConstraint   *CPUConstraint    `json:"cpuConstraint,omitempty"`
 	Seasonality     stats.Seasonality `json:"seasonality"`
 	Validation      []WindowCheck     `json:"validation"`
 	OutOfSample     OutOfSample       `json:"outOfSample"`
@@ -580,10 +598,31 @@ func roundDuration(duration time.Duration) string {
 	}
 }
 
-// outOfSample sizes from the first 70% of the samples and measures the
+// trainingInput replays the policy against a fixed resource configuration.
+// The source provides no per-event times for throttling, pressure, restarts,
+// OOMs or quality flags, and forecasts can depend on the entire observation
+// window. They cannot be ascribed to the training period. Allowlist the
+// inputs instead of copying future context into every historical fit.
+// The live recommendation still uses all safety signals and quality gates.
+func trainingInput(input Input, split int) Input {
+	return Input{
+		Cluster: input.Cluster, Namespace: input.Namespace, Workload: input.Workload, Container: input.Container,
+		Kind: input.Kind, Criticality: input.Criticality, Policy: input.Policy,
+		CPURequestsMilli: input.CPURequestsMilli, CPULimitMilli: input.CPULimitMilli,
+		MemoryRequestsBytes: input.MemoryRequestsBytes, MemoryLimitBytes: input.MemoryLimitBytes,
+		CPUSamplesMilli: input.CPUSamplesMilli[:split:split], MemorySamplesBytes: input.MemorySamplesBytes[:split:split],
+		SamplesStartTime: input.SamplesStartTime, SampleIntervalSeconds: input.SampleIntervalSeconds,
+		skipAssessment: true,
+	}
+}
+
+// outOfSample sizes from the first 70% of paired samples and measures the
 // result on the remaining 30%.
 func outOfSample(input Input) OutOfSample {
-	n := min(len(input.CPUSamplesMilli), len(input.MemorySamplesBytes))
+	n := len(input.CPUSamplesMilli)
+	if n != len(input.MemorySamplesBytes) || input.SampleIntervalSeconds <= 0 {
+		return OutOfSample{Detail: "held-back sizing needs matching CPU and memory samples at a known interval"}
+	}
 	policy := DefaultPolicy()
 	if input.Policy != nil {
 		policy = normalizePolicy(*input.Policy)
@@ -591,11 +630,8 @@ func outOfSample(input Input) OutOfSample {
 	if n < 2*policy.MinimumSamples {
 		return OutOfSample{Detail: fmt.Sprintf("needs at least %d samples to hold some back; %d were available", 2*policy.MinimumSamples, n)}
 	}
-	split := int(float64(n) * 0.7)
-	train := input
-	train.CPUSamplesMilli, train.MemorySamplesBytes = input.CPUSamplesMilli[:split], input.MemorySamplesBytes[:split]
-	train.skipAssessment = true
-	recommendation, err := Recommend(train)
+	split := n * 7 / 10
+	recommendation, err := Recommend(trainingInput(input, split))
 	if err != nil {
 		return OutOfSample{Detail: "the held-back test could not be sized: " + err.Error()}
 	}
@@ -621,6 +657,7 @@ func outOfSample(input Input) OutOfSample {
 	} else {
 		result.Detail = fmt.Sprintf("sized from the first %d samples, the recommendation held on the %d later samples", split, n-split)
 	}
+	result.Detail += ". This replay uses the current policy and resource configuration with earlier usage only. Full-window events and forecasts are excluded."
 	return result
 }
 
@@ -658,6 +695,7 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 		Current:       quantities(input.CPURequestsMilli, input.CPULimitMilli, input.MemoryRequestsBytes, input.MemoryLimitBytes),
 		Recommended:   quantities(values.cpuRequest, values.cpuLimit, values.memoryRequest, values.memoryLimit),
 		SafetyMargins: SafetyMargins{CPU: fact.cpuMargin, Memory: fact.memoryMargin},
+		CPUConstraint: assessCPUConstraint(input),
 		QoS:           fact.qos,
 		Checks:        append(append([]Check{}, fact.limitRangeChecks...), quotaChecks(input, values)...),
 		StatusReasons: []string{},
@@ -818,6 +856,45 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 		explain("KubeRight does not size resources that another controller manages.")
 	}
 	return assessment
+}
+
+func assessCPUConstraint(input Input) *CPUConstraint {
+	result := &CPUConstraint{
+		Status: "unknown", Signals: []string{},
+		ThrottlingAvailable:  input.throttlingAvailable(),
+		ThrottlingRatio:      input.ObservedCPUThrottlingRatio,
+		ThrottlingPeakRatio:  input.ObservedCPUThrottlingPeakRatio,
+		ThrottlingMaxRatio:   input.ObservedCPUThrottlingMaxRatio,
+		PressureAvailable:    input.cpuPressureAvailable(),
+		PressureRatio:        input.ObservedCPUPressureRatio,
+		PressurePeakRatio:    input.ObservedCPUPressurePeakRatio,
+		LimitSaturationKnown: input.CPULimitMilli > 0 && len(input.CPUSamplesMilli) > 0,
+	}
+	if result.LimitSaturationKnown {
+		for _, sample := range input.CPUSamplesMilli {
+			if sample >= float64(input.CPULimitMilli)*pinnedLimitFraction {
+				result.LimitPinned = true
+				break
+			}
+		}
+	}
+	// A positive observation can prove harm even when other replicas have
+	// gaps. Missing evidence cannot prove absence of harm.
+	if input.throttled() {
+		result.Signals = append(result.Signals, "quota_throttling")
+	}
+	if input.ObservedCPUPressureRatio >= cpuPressureThreshold || input.ObservedCPUPressurePeakRatio >= cpuPressurePeakThreshold {
+		result.Signals = append(result.Signals, "cpu_wait_pressure")
+	}
+	if result.LimitPinned {
+		result.Signals = append(result.Signals, "limit_saturation")
+	}
+	if len(result.Signals) > 0 {
+		result.Status = "constrained"
+	} else if result.ThrottlingAvailable || result.PressureAvailable || result.LimitSaturationKnown {
+		result.Status = "not_observed"
+	}
+	return result
 }
 
 // riskScore places the categorical risk on a 0-1 scale and orders

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Box, Card, CardContent, Chip, Divider, Skeleton, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, Card, CardContent, Chip, Divider, Skeleton, Stack, Typography } from '@mui/material'
+import RefreshIcon from '@mui/icons-material/Refresh'
 import CheckCircleOutline from '@mui/icons-material/CheckCircleOutlineOutlined'
 import ErrorOutline from '@mui/icons-material/ErrorOutlineOutlined'
 import RemoveCircleOutline from '@mui/icons-material/RemoveCircleOutlineOutlined'
@@ -68,30 +69,34 @@ export function Integrations({ title, description }: { title: string; descriptio
     queryKey: ['resource', 'integrations'],
     queryFn: ({ signal }) => api.get<{ items: DependencyStatus[]; metricCoverage?: MetricCoverage[] }>('/api/v1/settings/integrations', { signal }),
     refetchInterval: 30_000,
+    retry: (count, error) => !(error instanceof ApiError && [401, 403].includes(error.status)) && count < 2,
   })
+  const current = query.isError ? undefined : query.data
   return (
     <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1500, mx: 'auto' }}>
-      <PageHeader eyebrow="RUNTIME CONFIGURATION" title={title} description={description} />
+      <PageHeader eyebrow="RUNTIME CONFIGURATION" title={title} description={description}>
+        <Button sx={{ mt: 1 }} startIcon={<RefreshIcon />} disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh</Button>
+      </PageHeader>
       {query.error && <Alert severity="error" sx={{ mb: 2 }}>{query.error instanceof ApiError ? query.error.message : 'Integration status could not be loaded.'}</Alert>}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)', xl: 'repeat(3, 1fr)' }, gap: 2 }}>
         {query.isLoading && [0, 1, 2].map((index) => <Skeleton key={index} variant="rounded" height={120} />)}
-        {query.data?.items.map((dependency) => {
+        {current?.items.map((dependency) => {
           const current = state(dependency)
           return (
             <Card key={dependency.name}>
               <CardContent>
-                <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
-                  <Typography variant="h6">{dependency.name}</Typography>
-                  <Chip size="small" variant="outlined" icon={current.icon} label={current.label} color={current.color} />
+                <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'center' }, gap: 1 }}>
+                  <Typography variant="h6" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{dependency.name}</Typography>
+                  <Chip size="small" variant="outlined" icon={current.icon} label={current.label} color={current.color} sx={{ maxWidth: '100%' }} />
                 </Stack>
-                <Typography color="text.secondary" sx={{ mt: 1 }}>{dependency.detail}</Typography>
+                <Typography color="text.secondary" sx={{ mt: 1, overflowWrap: 'anywhere' }}>{dependency.detail}</Typography>
                 <Typography variant="caption" color="text.secondary">{dependency.critical ? 'Required for core API operation' : 'Optional enrichment'}</Typography>
               </CardContent>
             </Card>
           )
         })}
       </Box>
-      {query.data?.metricCoverage && <MetricCoverageCard coverage={query.data.metricCoverage} />}
+      {current?.metricCoverage && <MetricCoverageCard coverage={current.metricCoverage} />}
     </Box>
   )
 }

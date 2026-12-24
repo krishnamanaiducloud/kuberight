@@ -39,8 +39,7 @@ function scopeComplete(scope: PolicyScope): boolean {
   }
 }
 
-function PolicyEditor({ record, profiles, onClose }: { record?: PolicyRecord; profiles: PolicyProfile[]; onClose: () => void }) {
-  const queryClient = useQueryClient()
+function PolicyEditor({ record, profiles, onSaved, onClose }: { record?: PolicyRecord; profiles: PolicyProfile[]; onSaved: () => Promise<void>; onClose: () => void }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(record))
   const policy = draft.policy ?? profiles.find((item) => item.name === draft.profile)?.policy
   const update = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
@@ -53,7 +52,7 @@ function PolicyEditor({ record, profiles, onClose }: { record?: PolicyRecord; pr
         : api.post<PolicyRecord>('/api/v1/policies', body)
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['policies-admin'] })
+      await onSaved()
       onClose()
     },
   })
@@ -111,10 +110,14 @@ function PolicyEditor({ record, profiles, onClose }: { record?: PolicyRecord; pr
   )
 }
 
-function EffectivePolicy() {
+function EffectivePolicy({ revision }: { revision: number }) {
   const [subject, setSubject] = useState<Subject>()
-  const resolve = useMutation({ mutationFn: () => api.post<PolicyResolution>('/api/v1/policies:resolve', subject!) })
-  const result = resolve.data
+  const resolve = useMutation({
+    mutationFn: ({ target }: { target: Subject; revision: number }) => api.post<PolicyResolution>('/api/v1/policies:resolve', target),
+  })
+  // Saving or deleting a policy invalidates the previous lookup, even for the same container.
+  const current = resolve.variables?.revision === revision
+  const result = current ? resolve.data : undefined
   return (
     <Card>
       <CardContent>
@@ -122,9 +125,9 @@ function EffectivePolicy() {
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           Which policy a container gets: container, then workload, namespace, and global scope; a cluster-specific scope wins at the same level, then higher priority.
         </Typography>
-        <WorkloadPicker value={subject} onChange={setSubject} />
-        <Button variant="outlined" onClick={() => resolve.mutate()} disabled={!subject || resolve.isPending} sx={{ mt: 1.5 }}>Resolve</Button>
-        {resolve.error && <Box sx={{ mt: 1.5 }}><RequestAlert error={resolve.error} resource="the effective policy" /></Box>}
+        <WorkloadPicker value={subject} onChange={(next) => { resolve.reset(); setSubject(next) }} />
+        <Button variant="outlined" onClick={() => subject && resolve.mutate({ target: subject, revision })} disabled={!subject || (current && resolve.isPending)} sx={{ mt: 1.5 }}>Resolve</Button>
+        {current && resolve.error && <Box sx={{ mt: 1.5 }}><RequestAlert error={resolve.error} resource="the effective policy" /></Box>}
         {result && (
           <Box sx={{ mt: 1.5 }} aria-label="Resolution">
             <Typography variant="body2">
@@ -149,6 +152,12 @@ export function Policies({ title, description }: { title: string; description: s
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState<PolicyRecord | 'new'>()
   const [deleting, setDeleting] = useState<PolicyRecord>()
+  const [revision, setRevision] = useState(0)
+  const policyChanged = () => {
+    // Discard evidence as soon as the write succeeds, even if reloading the list fails.
+    setRevision((previous) => previous + 1)
+    return queryClient.invalidateQueries({ queryKey: ['policies-admin'] })
+  }
   const query = useQuery({
     queryKey: ['policies-admin'],
     queryFn: ({ signal }) => api.get<{ items: PolicyListItem[] }>('/api/v1/policies?page=1&pageSize=100', { signal }),
@@ -157,7 +166,7 @@ export function Policies({ title, description }: { title: string; description: s
     mutationFn: (record: PolicyRecord) => api.delete<unknown>(`/api/v1/policies/${encodeURIComponent(record.id)}`, { version: record.version }),
     onSuccess: async () => {
       setDeleting(undefined)
-      await queryClient.invalidateQueries({ queryKey: ['policies-admin'] })
+      await policyChanged()
     },
   })
   const items = query.data?.items ?? []
@@ -174,7 +183,7 @@ export function Policies({ title, description }: { title: string; description: s
         <Card>
           <CardContent>
             <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Policies</Typography>
-            {!query.isLoading && policies.length === 0 && (
+            {query.isSuccess && policies.length === 0 && (
               <Typography color="text.secondary">No persisted policies. Every container uses the built-in balanced profile until a policy applies to it.</Typography>
             )}
             {policies.length > 0 && (
@@ -209,7 +218,7 @@ export function Policies({ title, description }: { title: string; description: s
                         </TableCell>
                         <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                           <Button size="small" onClick={() => setEditing(record)}>Edit</Button>
-                          <Button size="small" color="error" onClick={() => setDeleting(record)}>Delete</Button>
+                          <Button size="small" color="error" onClick={() => { remove.reset(); setDeleting(record) }}>Delete</Button>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -219,7 +228,7 @@ export function Policies({ title, description }: { title: string; description: s
             )}
           </CardContent>
         </Card>
-        <EffectivePolicy />
+        <EffectivePolicy revision={revision} />
         <Card>
           <CardContent>
             <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Built-in profiles</Typography>
@@ -231,15 +240,15 @@ export function Policies({ title, description }: { title: string; description: s
           </CardContent>
         </Card>
       </Stack>
-      {editing && <PolicyEditor record={editing === 'new' ? undefined : editing} profiles={profiles} onClose={() => setEditing(undefined)} />}
-      <Dialog open={Boolean(deleting)} onClose={() => setDeleting(undefined)}>
+      {editing && <PolicyEditor record={editing === 'new' ? undefined : editing} profiles={profiles} onSaved={policyChanged} onClose={() => setEditing(undefined)} />}
+      <Dialog open={Boolean(deleting)} onClose={remove.isPending ? undefined : () => setDeleting(undefined)}>
         <DialogTitle>Delete {deleting?.name}?</DialogTitle>
         <DialogContent>
           {remove.error && <Box sx={{ mb: 1 }}><RequestAlert error={remove.error} resource="the policy" /></Box>}
           <DialogContentText>Containers it applies to fall back to the next applicable policy or the built-in balanced profile. Existing recommendations keep the policy they were calculated with.</DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDeleting(undefined)}>Cancel</Button>
+          <Button onClick={() => setDeleting(undefined)} disabled={remove.isPending}>Cancel</Button>
           <Button color="error" variant="contained" onClick={() => deleting && remove.mutate(deleting)} disabled={remove.isPending}>Delete</Button>
         </DialogActions>
       </Dialog>

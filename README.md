@@ -9,6 +9,14 @@ KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a s
 > with Helm. The shorter tag resolves to a container image. Verified Publisher
 > establishes repository control. Production approval remains open.
 
+## Evaluating the accuracy candidate
+
+The development tree targets app `0.1.0-rc.15` and chart `0.1.0-rc.15.1`.
+These are local candidate versions. Use a verified local image and chart
+together when evaluating this tree. The public install instructions below
+refer to the published release. Read [measurement safeguards](docs/known-limitations.md#measuring-recommendation-safety)
+before acting on an estimate.
+
 ## Helm chart
 
 The chart requires Kubernetes 1.35 or newer and Helm 3.8 or newer. Its complete

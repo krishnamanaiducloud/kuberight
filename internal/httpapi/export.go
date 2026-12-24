@@ -78,9 +78,10 @@ func (server *apiServer) renderIntegrationMetrics(ctx context.Context, w io.Writ
 		_, _ = fmt.Fprintln(w, "# TYPE kuberight_recommendation_monthly_savings gauge")
 		for _, key := range keys {
 			record := latest[key]
-			replicas := max(record.Replicas, 1)
-			current, _, priced := server.monthlyCost(ctx, record.Namespace, record.CurrentCPURequestMilli, record.CurrentMemoryRequestBytes, replicas)
-			recommended, _, _ := server.monthlyCost(ctx, record.Namespace, record.CPURequestMilli, record.MemoryRequestBytes, replicas)
+			replicas := record.Replicas
+			rates := server.pricer.Prices(ctx, record.Namespace)
+			current, _, priced := allocationCost(rates, record.CurrentCPURequestMilli, record.CurrentMemoryRequestBytes, replicas)
+			recommended, _, _ := allocationCost(rates, record.CPURequestMilli, record.MemoryRequestBytes, replicas)
 			if !priced {
 				continue
 			}

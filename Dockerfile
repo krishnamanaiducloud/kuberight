@@ -24,7 +24,10 @@ ARG TARGETARCH
 ARG VERSION=dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+# Keep parallel compiler processes bounded on smaller multi-platform builders.
+# These limits apply only to compilation, never to the running application.
+ARG GO_BUILD_PROCS=2
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOMAXPROCS=${GO_BUILD_PROCS} \
     go build -mod=readonly -trimpath \
     -ldflags="-s -w -X github.com/kuberight/kuberight/internal/httpapi.Version=${VERSION} -X github.com/kuberight/kuberight/internal/httpapi.Commit=${VCS_REF} -X github.com/kuberight/kuberight/internal/httpapi.BuildDate=${BUILD_DATE}" \
     -o /out/kuberight ./cmd/kuberight
@@ -33,7 +36,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # which provides /bin/sh for troubleshooting and runs as non-root.
 # Build it only on purpose: docker build --target debug.
 # The production image below has no shell; use it everywhere else.
-FROM cgr.dev/chainguard/busybox:latest@sha256:cba9ea60c0a453ae15c4d649c837e14a7c26ea1ea58bf36abd7122eae5faa1fa AS debug
+FROM cgr.dev/chainguard/busybox:latest@sha256:582144840f2aa2fb7462e7e9c9cd61850bf2d1fd2f2b5c4a1f96728e02617f79 AS debug
 ARG VERSION=dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown

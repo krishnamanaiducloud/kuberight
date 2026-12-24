@@ -158,8 +158,11 @@ func verificationUsage() *exactFakeUsage {
 		CPUTemporalCoverage: 1, MemoryTemporalCoverage: 1, Complete: true, Issues: []string{},
 	}
 	base.events = usage.Events{
-		Available: true, ThrottlingAvailable: true,
-		Replicas: []usage.ReplicaEvents{{Pod: "checkout-current-aaaaa", UID: "pod-a", ThrottlingAvailable: true}, {Pod: "checkout-current-bbbbb", UID: "pod-b", ThrottlingAvailable: true}},
+		Available: true, OOMAvailable: true, ThrottlingAvailable: true,
+		Replicas: []usage.ReplicaEvents{
+			{Pod: "checkout-current-aaaaa", UID: "pod-a", RestartsAvailable: true, OOMAvailable: true, ThrottlingAvailable: true},
+			{Pod: "checkout-current-bbbbb", UID: "pod-b", RestartsAvailable: true, OOMAvailable: true, ThrottlingAvailable: true},
+		},
 	}
 	return &exactFakeUsage{fakeUsage: base}
 }

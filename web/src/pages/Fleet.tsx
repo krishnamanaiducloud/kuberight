@@ -202,7 +202,7 @@ export function Fleet({ title, description }: { title: string; description: stri
             <Table size="small" aria-label="Fleet scan history">
               <TableHead><TableRow><TableCell>Status</TableCell><TableCell>Scope</TableCell><TableCell>Progress</TableCell><TableCell>Evidence</TableCell><TableCell>Attempts</TableCell><TableCell>Scheduled</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
               <TableBody>
-                {scans.isLoading && <TableRow><TableCell colSpan={7}><LinearProgress /></TableCell></TableRow>}
+                {scans.isLoading && <TableRow><TableCell colSpan={7}><LinearProgress aria-label="Loading fleet scans" /></TableCell></TableRow>}
                 {!scans.isLoading && items.length === 0 && <TableRow><TableCell colSpan={7}><Typography color="text.secondary">No fleet scans have been queued.</Typography></TableCell></TableRow>}
                 {items.map((scan) => {
                   const progress = scan.expected > 0 ? Math.min(100, Math.round(scan.processed / scan.expected * 100)) : 0
@@ -210,7 +210,7 @@ export function Fleet({ title, description }: { title: string; description: stri
                     <TableRow key={scan.id} hover>
                       <TableCell><Chip size="small" label={scan.status} color={statusColor(scan.status)} /></TableCell>
                       <TableCell><Typography variant="body2">{scopeLabel(scan.scope)}</Typography><Typography variant="caption" color="text.secondary">{scan.id}</Typography></TableCell>
-                      <TableCell sx={{ minWidth: 150 }}><LinearProgress variant="determinate" value={progress} color={scan.failed ? 'warning' : 'primary'} /><Typography variant="caption">{scan.processed}/{scan.expected} · {scan.succeeded} succeeded · {scan.failed} failed</Typography></TableCell>
+                      <TableCell sx={{ minWidth: 150 }}><LinearProgress aria-label={`Progress for fleet scan ${scan.id}`} variant="determinate" value={progress} color={scan.failed ? 'warning' : 'primary'} /><Typography variant="caption">{scan.processed}/{scan.expected} · {scan.succeeded} succeeded · {scan.failed} failed</Typography></TableCell>
                       <TableCell><Typography variant="body2">{duration(scan.windowSeconds)}</Typography>{scan.lastError && <Typography variant="caption" color="error.main" title={scan.failureDetails?.map((failure) => `${failure.stage}: ${failure.error}`).join('\n')}>{scan.lastError}</Typography>}</TableCell>
                       <TableCell>{scan.attempt}/{scan.maxAttempts}</TableCell>
                       <TableCell>{dateTime(scan.scheduledFor)}</TableCell>
@@ -235,7 +235,7 @@ export function Fleet({ title, description }: { title: string; description: stri
             <Table size="small" aria-label="Fleet scan schedules">
               <TableHead><TableRow><TableCell>Name</TableCell><TableCell>State</TableCell><TableCell>Scope</TableCell><TableCell>Cadence</TableCell><TableCell>Evidence</TableCell><TableCell>Next run</TableCell><TableCell>Last run</TableCell></TableRow></TableHead>
               <TableBody>
-                {schedules.isLoading && <TableRow><TableCell colSpan={7}><LinearProgress /></TableCell></TableRow>}
+                {schedules.isLoading && <TableRow><TableCell colSpan={7}><LinearProgress aria-label="Loading fleet schedules" /></TableCell></TableRow>}
                 {!schedules.isLoading && (schedules.data?.items.length ?? 0) === 0 && <TableRow><TableCell colSpan={7}><Typography color="text.secondary">No schedules are configured. Manual scans remain available.</Typography></TableCell></TableRow>}
                 {schedules.data?.items.map((schedule) => (
                   <TableRow key={schedule.id} hover>

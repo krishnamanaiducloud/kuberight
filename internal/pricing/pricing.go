@@ -38,7 +38,12 @@ type Prices struct {
 	Source        string  `json:"source"`
 }
 
-// Available reports whether both prices are known.
+// Complete requires two finite, positive rates for a combined allocation cost.
+func (prices Prices) Complete() bool {
+	return prices.CPUCoreHour > 0 && prices.MemoryGiBHour > 0 && !math.IsInf(prices.CPUCoreHour, 0) && !math.IsInf(prices.MemoryGiBHour, 0)
+}
+
+// Available reports whether at least one individual resource can be priced.
 func (prices Prices) Available() bool { return prices.CPUCoreHour > 0 || prices.MemoryGiBHour > 0 }
 
 // Pricer returns the prices for a namespace.
@@ -208,10 +213,16 @@ func (opencost *OpenCost) fetch(ctx context.Context) (map[string]Prices, Prices,
 			}
 			// OpenCost reports small negative hours and costs for pods that
 			// started inside the window; they carry no pricing information.
-			total.CPUCoreHours += math.Max(0, item.CPUCoreHours)
-			total.CPUCost += math.Max(0, item.CPUCost)
-			total.RAMByteHours += math.Max(0, item.RAMByteHours)
-			total.RAMCost += math.Max(0, item.RAMCost)
+			// Pair a rate's numerator and denominator before aggregation.
+			// Unpriced hours must not dilute the effective cluster price.
+			if item.CPUCoreHours > 0 && item.CPUCost > 0 {
+				total.CPUCoreHours += item.CPUCoreHours
+				total.CPUCost += item.CPUCost
+			}
+			if item.RAMByteHours > 0 && item.RAMCost > 0 {
+				total.RAMByteHours += item.RAMByteHours
+				total.RAMCost += item.RAMCost
+			}
 			if value, ok := item.prices(SourceOpenCost); ok {
 				prices[namespace] = value
 			}
@@ -250,7 +261,7 @@ func (opencost *OpenCost) Prices(ctx context.Context, namespace string) Prices {
 		if value, ok := opencost.prices[namespace]; ok {
 			return value
 		}
-		if opencost.cluster.Available() {
+		if opencost.cluster.Complete() {
 			return opencost.cluster
 		}
 	}

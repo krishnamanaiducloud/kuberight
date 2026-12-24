@@ -1,6 +1,6 @@
 {
   "name": "kuberight-dashboard",
-  "version": "0.1.0-rc.13",
+  "version": "0.1.0-rc.15",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "preview": "vite preview",
     "build": "node node_modules/typescript-7/bin/tsc -b && vite build --sourcemap=false",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",

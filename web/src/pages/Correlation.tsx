@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { Alert, AlertTitle, Box, Card, CardContent, Chip, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material'
@@ -87,8 +87,17 @@ export function Correlation({ title, description }: { title: string; description
     const value = { namespace: params.get('namespace') ?? '', kind: params.get('kind') ?? '', workload: params.get('workload') ?? '', container: params.get('container') ?? '' }
     return value.namespace && value.kind && value.workload && value.container ? value : undefined
   }, [params])
-  const [usageWindow, setUsageWindow] = useState(params.get('window') ?? '168h')
-  const choose = (next?: Subject) => setParams(next ? { ...next, window: usageWindow } : {})
+  const windows = usageWindows.filter((option) => option.value !== '6h')
+  const usageWindow = windows.find((option) => option.value === params.get('window'))?.value ?? '168h'
+  const choose = (next?: Subject) => {
+    const query = new URLSearchParams(params)
+    for (const key of ['namespace', 'kind', 'workload', 'container'] as const) {
+      if (next) query.set(key, next[key])
+      else query.delete(key)
+    }
+    query.set('window', usageWindow)
+    setParams(query)
+  }
 
   return (
     <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1500, mx: 'auto' }}>
@@ -97,8 +106,12 @@ export function Correlation({ title, description }: { title: string; description
         <CardContent>
           <Stack direction={{ xs: 'column', lg: 'row' }} sx={{ gap: 1.5 }}>
             <Box sx={{ flex: 1, minWidth: 0 }}><WorkloadPicker value={subject} onChange={choose} /></Box>
-            <TextField select size="small" label="Window" value={usageWindow} onChange={(event) => { setUsageWindow(event.target.value); if (subject) setParams({ ...subject, window: event.target.value }) }} sx={{ minWidth: 140 }}>
-              {usageWindows.filter((option) => option.value !== '6h').map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
+            <TextField select size="small" label="Window" value={usageWindow} onChange={(event) => {
+              const query = new URLSearchParams(params)
+              query.set('window', event.target.value)
+              setParams(query)
+            }} sx={{ minWidth: 140 }}>
+              {windows.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
             </TextField>
           </Stack>
         </CardContent>

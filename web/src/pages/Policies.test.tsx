@@ -68,6 +68,44 @@ describe('Policies', () => {
     expect(resolution).toHaveTextContent('Also applicable, in order: shop-wide')
   }, dropdownTimeout)
 
+  it('does not report an empty policy set when access is denied', async () => {
+    let denied = true
+    renderPage(vi.fn().mockImplementation(async (url: string) =>
+      inventory(String(url)) ?? (denied ? json({ error: { message: 'No access' } }, 403) : json(list))))
+    expect(await screen.findByText('KubeRight cannot read this scope')).toBeInTheDocument()
+    expect(screen.queryByText(/No persisted policies/)).not.toBeInTheDocument()
+    denied = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByLabelText('Policies')).toHaveTextContent('shop-safe')
+  })
+
+  it('invalidates a deleted policy even when reloading the list fails', async () => {
+    let deleted = false
+    renderPage(vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/api/v1/policies:resolve')) {
+        return json(deleted ? { source: 'built_in', name: 'balanced' } : { source: 'persistent', matchedPolicy: record })
+      }
+      if (init?.method === 'DELETE') {
+        deleted = true
+        return json({})
+      }
+      return inventory(String(url)) ?? (deleted ? json({ error: { message: 'List unavailable' } }, 503) : json(list))
+    }))
+    const table = await screen.findByLabelText('Policies')
+    await chooseOption(screen.getByRole('combobox', { name: 'Namespace' }), 'shop')
+    await chooseOption(screen.getByRole('combobox', { name: 'Workload' }), 'shop / Deployment / checkout', 'checkout')
+    const resolve = screen.getByRole('button', { name: 'Resolve' })
+    fireEvent.click(resolve)
+    expect(await screen.findByLabelText('Resolution')).toHaveTextContent('shop-safe')
+    fireEvent.click(within(table).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await screen.findByText('policies could not be verified')
+    expect(screen.queryByLabelText('Resolution')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(resolve)
+    expect(await screen.findByLabelText('Resolution')).toHaveTextContent('built-in balanced profile')
+  }, dropdownTimeout)
+
   it('shows an ambiguity conflict from the API when creating a policy', async () => {
     const fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
       if (init?.method === 'POST' && String(url).endsWith('/api/v1/policies')) {

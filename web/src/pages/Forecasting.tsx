@@ -10,9 +10,12 @@ import { PageHeader } from './PageHeader'
 
 // Hourly horizons up to a week; daily horizons reach 30 and 90 days and need
 // at least as many days of Prometheus history (48 at minimum).
+const defaultHorizon = { label: '24 hours', horizon: 24, step: '1h' }
 const horizons = [
+  { label: '15 minutes', horizon: 1, step: '15m' }, { label: '30 minutes', horizon: 2, step: '15m' },
+  { label: '1 hour', horizon: 1, step: '1h' },
   { label: '6 hours', horizon: 6, step: '1h' }, { label: '12 hours', horizon: 12, step: '1h' },
-  { label: '24 hours', horizon: 24, step: '1h' }, { label: '48 hours', horizon: 48, step: '1h' },
+  defaultHorizon, { label: '48 hours', horizon: 48, step: '1h' },
   { label: '72 hours', horizon: 72, step: '1h' }, { label: '7 days', horizon: 168, step: '1h' },
   { label: '30 days', horizon: 30, step: '24h' }, { label: '90 days', horizon: 90, step: '24h' },
 ]
@@ -21,11 +24,12 @@ export function Forecasting({ title, description }: { title: string; description
   const [subject, setSubject] = useState<Subject>()
   const [resource, setResource] = useState<'cpu' | 'memory'>('cpu')
   const [choice, setChoice] = useState('24 hours')
-  const selected = horizons.find((item) => item.label === choice) ?? horizons[2]
+  const selected = horizons.find((item) => item.label === choice) ?? defaultHorizon
   const mutation = useMutation({
     mutationFn: () => api.post<ForecastResponse>('/api/v1/forecasts', { ...subject, resource, horizon: selected.horizon, step: selected.step }),
   })
   const result = mutation.data
+  const holdout = result?.diagnostics.validation?.holdout
   const format = result?.unit === 'bytes' ? formatBytes : formatMillicores
   const forecastPoints = result?.forecast.map((point) => ({ time: Date.parse(point.timestamp), value: point.value })) ?? []
   // Show recent history at three times the horizon so the forecast stays
@@ -59,7 +63,7 @@ export function Forecasting({ title, description }: { title: string; description
         </CardContent>
       </Card>
       {mutation.error && <Alert severity="error" sx={{ mb: 2 }}>{mutation.error instanceof ApiError ? mutation.error.message : 'The forecast could not be produced.'}</Alert>}
-      {!result && !mutation.error && <Alert severity="info">Forecasts use Prometheus history and KubeRight's built-in engine, which picks its model by testing it on this history. Hourly forecasts reach a week; 30- and 90-day forecasts use daily history and need at least 48 days of it. Forecasts are advisory and never change recommendations or workloads.</Alert>}
+      {!result && !mutation.error && <Alert severity="info">Short forecasts use 15-minute observations. Hourly forecasts reach a week. Daily forecasts require at least 48 days of history. KubeRight holds out recent observations when evaluating forecasts. Forecasts are advisory and never change recommendations or workloads.</Alert>}
       {result && (
         <Stack sx={{ gap: 2 }}>
           <Card>
@@ -72,6 +76,12 @@ export function Forecasting({ title, description }: { title: string; description
                   {result.diagnostics.fallbackUsed && <Chip size="small" variant="outlined" color="warning" label="Fallback model" />}
                 </Stack>
               </Stack>
+              <Typography variant="body2" color="text.secondary" sx={{ my: 1 }}>
+                Horizon {choice} · {result.history.length} observations · {holdout?.wape == null
+                  ? 'Held-out forecast error unavailable'
+                  : `Held-out WAPE ${(holdout.wape * 100).toFixed(1)}% over ${holdout.samples} observations`}.
+                {' '}Confidence describes the strength of the evidence. WAPE measures error relative to total observed usage.
+              </Typography>
               <LineChart
                 title={result.resource === 'cpu' ? 'CPU' : 'Memory'}
                 series={[

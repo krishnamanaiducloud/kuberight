@@ -1,3 +1,19 @@
+{{/* Project only the public trust anchor, including on the pre-install hook. */}}
+{{- define "kuberight.databaseCAVolume" -}}
+- name: database-ca
+  secret:
+    secretName: {{ .Values.database.caSecret | quote }}
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end -}}
+
+{{- define "kuberight.databaseCAMount" -}}
+- name: database-ca
+  mountPath: /etc/kuberight/database-ca
+  readOnly: true
+{{- end -}}
+
 {{/* Expand the chart name. */}}
 {{- define "kuberight.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
@@ -68,6 +84,17 @@ app.kubernetes.io/component: server
 {{- end -}}
 {{- end }}
 
+{{/* Share the server and migration container identity policy. OpenShift restricted
+SCCs assign namespace-specific UIDs, so never pin the image's default identity. */}}
+{{- define "kuberight.containerSecurityContext" -}}
+{{- $context := deepCopy .Values.securityContext -}}
+{{- if .Values.platform.openshift -}}
+{{- $_ := unset $context "runAsUser" -}}
+{{- $_ = unset $context "runAsGroup" -}}
+{{- end -}}
+{{- toYaml $context -}}
+{{- end -}}
+
 {{- define "kuberight.annotations" -}}
 {{- with .Values.commonAnnotations }}
 {{ toYaml . }}
@@ -111,11 +138,28 @@ app.kubernetes.io/component: server
 {{- if and (or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled) (not .Values.database.enabled) -}}
 {{- fail "replicaCount > 1 or autoscaling.enabled requires database.enabled; the in-process store is not shared between replicas" -}}
 {{- end -}}
+{{- if .Values.database.caSecret -}}
+{{- if not .Values.database.enabled -}}
+{{- fail "database.caSecret requires database.enabled=true" -}}
+{{- end -}}
+{{- if or (eq .Values.database.caSecret .Values.database.existingSecret) (eq .Values.database.caSecret .Values.database.migrationJob.existingSecret) -}}
+{{- fail "database.caSecret must be separate from database credential Secrets" -}}
+{{- end -}}
+{{- range .Values.extraVolumes -}}
+{{- if eq .name "database-ca" -}}{{- fail "database.caSecret reserves volume name database-ca" -}}{{- end -}}
+{{- end -}}
+{{- range .Values.extraVolumeMounts -}}
+{{- if or (eq .name "database-ca") (eq .mountPath "/etc/kuberight/database-ca") -}}{{- fail "database.caSecret reserves the database-ca mount" -}}{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.database.enabled (not .Values.database.existingSecret) -}}
 {{- fail "database.existingSecret is required when database.enabled=true" -}}
 {{- end -}}
 {{- if and .Values.prometheus.url (hasPrefix "http://" .Values.prometheus.url) (not .Values.prometheus.allowHTTP) -}}
 {{- fail "prometheus.allowHTTP=true is required for a cleartext http:// Prometheus URL" -}}
+{{- end -}}
+{{- if and (hasPrefix "http://" .Values.cost.opencost.url) (not .Values.cost.opencost.allowHTTP) -}}
+{{- fail "cost.opencost.allowHTTP=true is required for a cleartext http:// OpenCost URL" -}}
 {{- end -}}
 {{- if ne (empty .Values.cost.cpuCoreHour) (empty .Values.cost.memoryGiBHour) -}}
 {{- fail "cost.cpuCoreHour and cost.memoryGiBHour must be set together" -}}

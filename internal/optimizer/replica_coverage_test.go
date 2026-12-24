@@ -19,6 +19,42 @@ func completeReplicaCoverage() *ReplicaCoverage {
 	}
 }
 
+func TestAttributedLimitedCPURequiresCompleteThrottling(t *testing.T) {
+	const issue = "CPU throttling could not be verified for every limited replica"
+	for _, tc := range []struct {
+		name   string
+		change func(*Input)
+		hold   bool
+	}{
+		{"missing", func(*Input) {}, true},
+		{"partial positive", func(in *Input) { in.ObservedCPUThrottlingRatio = .001 }, true},
+		{"already reported", func(in *Input) { in.DataQualityIssues = []string{issue} }, true},
+		{"measured zero", func(in *Input) { in.ObservedCPUThrottlingAvailable = true }, false},
+		{"unlimited", func(in *Input) { in.CPULimitMilli = 0 }, false},
+		{"legacy manual samples", func(in *Input) { in.ReplicaCoverage = nil }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := baseInput()
+			in.Replicas = 2
+			in.ReplicaCoverage = completeReplicaCoverage()
+			in.ObservedOOMAvailable = true
+			tc.change(&in)
+			rec, err := Recommend(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := strings.Count(strings.Join(rec.DataQuality.Issues, "\n"), issue)
+			if tc.hold {
+				if n != 1 || rec.DataQuality.Sufficient || rec.CPURequestMilli < in.CPURequestsMilli || rec.CPULimitMilli < in.CPULimitMilli || rec.CPUThrottlingAvailable {
+					t.Fatalf("missing CFS allowed a reduction or misreported coverage: %dm/%dm issues=%v", rec.CPURequestMilli, rec.CPULimitMilli, rec.DataQuality.Issues)
+				}
+			} else if n != 0 || !rec.DataQuality.Sufficient || rec.CPURequestMilli >= in.CPURequestsMilli {
+				t.Fatalf("unexpected hold: %dm issues=%v", rec.CPURequestMilli, rec.DataQuality.Issues)
+			}
+		})
+	}
+}
+
 func TestRecommendationRetainsReplicaCoverage(t *testing.T) {
 	input := baseInput()
 	input.Replicas = 2

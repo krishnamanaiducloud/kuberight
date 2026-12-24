@@ -1,5 +1,13 @@
 # Production readiness
 
+## Accuracy candidate
+
+App `0.1.0-rc.15` and chart `0.1.0-rc.15.1` remain under evaluation.
+See [measurement safeguards](known-limitations.md#measuring-recommendation-safety). Production approval
+requires representative held-out forecasts, controlled rollout comparisons,
+and the signed release process. Local tests do not establish these results.
+
+
 ## Release candidate update — 2026-12-13
 
 The immutable `v0.1.0-rc.12` release run reached the quality gates but failed

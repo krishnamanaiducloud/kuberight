@@ -156,7 +156,11 @@ func (store *Store) AppendAuditEvent(ctx context.Context, event repository.Audit
 }
 
 func (store *Store) ListAuditEvents(ctx context.Context, page, pageSize int) (repository.AuditListResult, error) {
-	return listAuditEvents(ctx, store.pool, page, pageSize)
+	return store.SearchAuditEvents(ctx, page, pageSize, "")
+}
+
+func (store *Store) SearchAuditEvents(ctx context.Context, page, pageSize int, filter string) (repository.AuditListResult, error) {
+	return listAuditEvents(ctx, store.pool, page, pageSize, filter)
 }
 
 // transaction rejects use after InTransaction's callback returns.
@@ -218,7 +222,7 @@ func (tx *transaction) ListAuditEvents(ctx context.Context, page, pageSize int) 
 	if err := tx.check(ctx); err != nil {
 		return repository.AuditListResult{}, err
 	}
-	return listAuditEvents(ctx, tx.tx, page, pageSize)
+	return listAuditEvents(ctx, tx.tx, page, pageSize, "")
 }
 
 const recommendationColumns = "payload, created_at, created_by, source, review_status, reviewed_by, reviewed_at, review_comment"
@@ -465,16 +469,22 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 	return nil
 }
 
-func listAuditEvents(ctx context.Context, db queryer, page, pageSize int) (repository.AuditListResult, error) {
+func listAuditEvents(ctx context.Context, db queryer, page, pageSize int, filter string) (repository.AuditListResult, error) {
 	if page < 1 || pageSize < 1 || pageSize > 10_000 {
 		return repository.AuditListResult{}, errors.New("page must be positive and pageSize must be between 1 and 10000")
 	}
+	const match = ` WHERE $1 = '' OR id ILIKE $1 OR actor ILIKE $1 OR action ILIKE $1 OR resource ILIKE $1
+OR namespace ILIKE $1 OR outcome ILIKE $1 OR request_id ILIKE $1`
+	pattern := ""
+	if filter = strings.TrimSpace(filter); filter != "" {
+		pattern = "%" + escapeLike(filter) + "%"
+	}
 	var total int64
-	if err := db.QueryRow(ctx, "SELECT count(*) FROM audit_events").Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM audit_events"+match, pattern).Scan(&total); err != nil {
 		return repository.AuditListResult{}, fmt.Errorf("count audit events: %w", err)
 	}
 	rows, err := db.Query(ctx, `SELECT id, event_timestamp, actor, action, resource, namespace, outcome, request_id
-FROM audit_events ORDER BY event_timestamp DESC, id DESC LIMIT $1 OFFSET $2`, pageSize, int64(page-1)*int64(pageSize))
+FROM audit_events`+match+` ORDER BY event_timestamp DESC, id DESC LIMIT $2 OFFSET $3`, pattern, pageSize, int64(page-1)*int64(pageSize))
 	if err != nil {
 		return repository.AuditListResult{}, fmt.Errorf("list audit events: %w", err)
 	}

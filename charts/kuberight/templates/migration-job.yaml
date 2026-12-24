@@ -31,13 +31,21 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if .Values.database.caSecret }}
+      volumes:
+        {{- include "kuberight.databaseCAVolume" . | nindent 8 }}
+      {{- end }}
       containers:
         - name: migrate
           image: {{ include "kuberight.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["migrate"]
+          {{- if .Values.database.caSecret }}
+          volumeMounts:
+            {{- include "kuberight.databaseCAMount" . | nindent 12 }}
+          {{- end }}
           securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
+            {{- include "kuberight.containerSecurityContext" . | nindent 12 }}
           env:
             - name: KUBERIGHT_DATABASE_URL
               valueFrom:

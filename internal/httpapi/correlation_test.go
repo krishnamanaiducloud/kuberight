@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -73,6 +74,42 @@ func TestRolloutShiftDetectsStepChange(t *testing.T) {
 	at, change, ok := rolloutShift(*cpu, []usage.Event{{Timestamp: rolloutAt, Kind: usage.EventRollout}, {Timestamp: start, Kind: usage.EventRestart}})
 	if !ok || !at.Equal(rolloutAt) || change != 1.5 {
 		t.Fatalf("at=%v change=%v ok=%v", at, change, ok)
+	}
+}
+
+func TestGenerateIgnoresOldMemoryAfterRolloutWithStableCPU(t *testing.T) {
+	step := 5 * time.Minute
+	start := fixedNow.Add(-600 * step)
+	cpu := linearSeries("cpu", start, step, 600, func(int) float64 { return 300 })
+	memory := linearSeries("memory", start, step, 600, func(index int) float64 {
+		switch {
+		case index < 100:
+			return 1024 << 20
+		case index < 300:
+			return 256 << 20
+		default:
+			return 128 << 20
+		}
+	})
+	source := &fakeUsage{
+		history: usage.History{Start: start, End: fixedNow, CPU: *cpu, Memory: *memory},
+		events:  usage.Events{Available: true, OOMAvailable: true, ThrottlingAvailable: true},
+		rollouts: []usage.Event{
+			{Timestamp: start.Add(300 * step), Kind: usage.EventRollout},
+			{Timestamp: start.Add(100 * step), Kind: usage.EventRollout},
+		},
+	}
+	api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source})
+	response, body := api.do(t, http.MethodPost, "/api/v1/recommendations:generate", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","dryRun":true}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	rec := body["recommendation"].(map[string]any)
+	quality := rec["dataQuality"].(map[string]any)
+	if quality["cpuSampleCount"] != float64(300) || quality["memorySampleCount"] != float64(300) ||
+		rec["memoryStatisticsBytes"].(map[string]any)["max"] != float64(128<<20) ||
+		!strings.Contains(strings.Join(toStrings(rec["warnings"]), "|"), "Memory changed -50%") {
+		t.Fatalf("expected only paired data after the latest memory shift, got %v", rec)
 	}
 }
 
@@ -338,7 +375,7 @@ func TestMetricsExportRecommendationsWhenEnabled(t *testing.T) {
 		cfg.ExportRecommendationMetrics = true
 		cfg.CostCPUCoreHour, cfg.CostMemoryGiBHour = 0.04, 0.005
 	}, Dependencies{Notifier: &countingNotifier{}})
-	createRecommendation(t, enabled, "alice")
+	createRecommendationWithReplicas(t, enabled, "alice", 1)
 	body := scrape(enabled)
 	for _, want := range []string{
 		`kuberight_recommendation_cpu_request_millicores{cluster="",namespace="shop",kind="",workload="api",container="app",state="current"} 500`,
@@ -433,6 +470,73 @@ func TestGeneratePassesPeakThrottlingAndSpikeTiming(t *testing.T) {
 	}
 	if _, ok := recommendation["spikes"].(map[string]any)["classification"]; !ok {
 		t.Fatalf("spike profile missing: %v", recommendation["spikes"])
+	}
+}
+
+func TestGenerateRetainsIsolatedSevereThrottleInterval(t *testing.T) {
+	source := healthyUsage(600)
+	source.events = usage.Events{Available: true, OOMAvailable: true, ThrottlingAvailable: true, ThrottlingRatio: 0.0015, ThrottlingMaxRatio: 0.9}
+	api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source})
+	response, body := api.do(t, http.MethodPost, "/api/v1/recommendations:generate", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","dryRun":true}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	recommendation := body["recommendation"].(map[string]any)
+	if recommendation["cpuThrottlingMaxRatio"] != 0.9 || recommendation["cpuRequestMilli"].(float64) < 1000 {
+		t.Fatalf("lost short throttling event: max=%v request=%v", recommendation["cpuThrottlingMaxRatio"], recommendation["cpuRequestMilli"])
+	}
+}
+
+func TestCalculateWithReplicaCoverageRequiresCFSForLimitedCPU(t *testing.T) {
+	api := newTestAPI(t, nil, Dependencies{})
+	in := optimizer.Input{
+		Cluster: "test", Namespace: "shop", Kind: "Deployment", Workload: "checkout", Container: "api",
+		CPURequestsMilli: 1000, CPULimitMilli: 2000, MemoryRequestsBytes: 1 << 30, MemoryLimitBytes: 2 << 30,
+		SampleIntervalSeconds: 60, ObservedOOMAvailable: true, Replicas: 1,
+		ReplicaCoverage: &optimizer.ReplicaCoverage{
+			ExpectedReplicas: 1, DiscoveredReplicas: 1, ActiveReplicas: 1, ObservedReplicas: 1,
+			CPUObservedReplicas: 1, MemoryObservedReplicas: 1, CPUReplicaCoverage: 1, MemoryReplicaCoverage: 1,
+			CPUTemporalCoverage: 1, MemoryTemporalCoverage: 1, Complete: true,
+		},
+	}
+	for range 600 {
+		in.CPUSamplesMilli = append(in.CPUSamplesMilli, 100)
+		in.MemorySamplesBytes = append(in.MemorySamplesBytes, 300<<20)
+	}
+	payload, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, rec := api.do(t, http.MethodPost, "/api/v1/recommendations:calculate", "alice", string(payload))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if rec["cpuRequestMilli"].(float64) < 1000 || rec["cpuLimitMilli"].(float64) < 2000 || rec["dataQuality"].(map[string]any)["sufficient"] != false {
+		t.Fatalf("manual request reduced limited CPU without CFS: %v/%v, quality=%v", rec["cpuRequestMilli"], rec["cpuLimitMilli"], rec["dataQuality"])
+	}
+}
+
+func TestGenerateIncompleteEventsCannotAuthorizeReduction(t *testing.T) {
+	for name, events := range map[string]usage.Events{
+		"ambiguous exit":  {Available: true, ThrottlingAvailable: true, Restarts: 1},
+		"terminal error":  {Available: true, ThrottlingAvailable: true},
+		"missing CFS":     {Available: true, OOMAvailable: true},
+		"partial restart": {ThrottlingAvailable: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := healthyUsage(1200)
+			source.events = events
+			api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source})
+			response, body := api.do(t, http.MethodPost, "/api/v1/recommendations:generate", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","profile":"aggressive","dryRun":true}`)
+			if response.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+			}
+			rec := body["recommendation"].(map[string]any)
+			if rec["cpuRequestMilli"].(float64) < 1000 || rec["memoryRequestBytes"].(float64) < 1<<30 ||
+				rec["dataQuality"].(map[string]any)["sufficient"] != false {
+				t.Fatalf("unsafe recommendation with incomplete evidence: CPU=%v memory=%v quality=%v", rec["cpuRequestMilli"], rec["memoryRequestBytes"], rec["dataQuality"])
+			}
+		})
 	}
 }
 

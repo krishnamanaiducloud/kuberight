@@ -22,6 +22,7 @@ type model struct {
 func candidates(daily, weekly int) []model {
 	models := []model{
 		{name: "naive", minHistory: 1, fit: fitNaive},
+		{name: "moving_mean_24", minHistory: 24, fit: fitMovingMean},
 	}
 	if daily >= 2 {
 		models = append(models,
@@ -46,6 +47,12 @@ func candidates(daily, weekly int) []model {
 		)
 	}
 	return models
+}
+
+// fitMovingMean offers a low-variance baseline for steady workloads.
+func fitMovingMean(train []float64) predictor {
+	level := mean(train[len(train)-24:])
+	return func(h int) []float64 { return repeat(level, h) }
 }
 
 func fitNaive(train []float64) predictor {

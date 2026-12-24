@@ -12,6 +12,9 @@
 **/dist
 **/node_modules
 **/node_modules.*
+**/playwright-report*
+**/test-results*
+**/playwright-live-report*
 bin
 examples
 CLAUDE.md

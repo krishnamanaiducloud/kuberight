@@ -178,6 +178,9 @@ type Transaction interface {
 type Store interface {
 	Transaction
 	VerificationRepository
+	// SearchAuditEvents matches literal text across event identifiers, actors,
+	// actions, resources, namespaces and outcomes before counting and paging.
+	SearchAuditEvents(ctx context.Context, page, pageSize int, filter string) (AuditListResult, error)
 	InTransaction(ctx context.Context, fn func(context.Context, Transaction) error) error
 	// Ready reports whether the store can currently serve requests.
 	Ready(ctx context.Context) error

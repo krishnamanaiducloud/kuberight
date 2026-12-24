@@ -711,10 +711,12 @@ paths:
     get:
       tags: [Configuration]
       operationId: listAuditEvents
-      summary: List in-process audit history
+      summary: List audit history, newest first
+      description: The filter matches literal text in event and request IDs, actor, action, resource, namespace or outcome before pagination.
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Filter"
       responses:
         "200":
           description: A page of audit events.
@@ -952,10 +954,13 @@ paths:
         Returns `status.available=false` until both unit prices are set.
         Items are sorted by theoretical monthly change, largest first, with
         unpriced items last; `order=asc` reverses the order.
+        The filter matches cluster, namespace, workload or container. Summary
+        amounts include all matching recommendations before pagination.
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PageSize"
         - $ref: "#/components/parameters/Namespace"
+        - $ref: "#/components/parameters/Filter"
         - $ref: "#/components/parameters/Order"
       responses:
         "200":
@@ -1898,6 +1903,11 @@ components:
           minimum: 0
           maximum: 1
           description: P95 throttled-period ratio across intervals; concentrated peak throttling can block a reduction even when the window average is low.
+        observedCpuThrottlingMaxRatio:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Highest measured per-interval CFS throttling ratio. An isolated severe interval can block a CPU reduction even when P95 is zero.
         observedCpuPressureRatio:
           type: number
           minimum: 0
@@ -2127,6 +2137,8 @@ components:
           $ref: "#/components/schemas/Quantities"
         safetyMargins:
           $ref: "#/components/schemas/SafetyMargins"
+        cpuConstraint:
+          $ref: "#/components/schemas/CPUConstraint"
         seasonality:
           $ref: "#/components/schemas/Seasonality"
         validation:
@@ -2163,6 +2175,31 @@ components:
         explanation:
           type: array
           items: { type: string }
+
+    CPUConstraint:
+      type: object
+      additionalProperties: false
+      description: |
+        Separate evidence for CPU quota throttling, CPU wait pressure, and
+        configured-limit saturation. Signals describe symptoms, not root cause.
+        `unknown` means none of the evidence sources was available; missing
+        telemetry must not be interpreted as a healthy zero.
+      required: [status, signals, throttlingAvailable, throttlingRatio, throttlingPeakRatio, pressureAvailable, pressureRatio, pressurePeakRatio, limitSaturationKnown, limitPinned]
+      properties:
+        status: { type: string, enum: [unknown, not_observed, constrained] }
+        signals:
+          type: array
+          uniqueItems: true
+          items: { type: string, enum: [quota_throttling, cpu_wait_pressure, limit_saturation] }
+        throttlingAvailable: { type: boolean }
+        throttlingRatio: { type: number, minimum: 0, maximum: 1 }
+        throttlingPeakRatio: { type: number, minimum: 0, maximum: 1 }
+        throttlingMaxRatio: { type: number, minimum: 0, maximum: 1, description: Highest measured interval for any replica. }
+        pressureAvailable: { type: boolean }
+        pressureRatio: { type: number, minimum: 0, maximum: 1 }
+        pressurePeakRatio: { type: number, minimum: 0, maximum: 1 }
+        limitSaturationKnown: { type: boolean }
+        limitPinned: { type: boolean }
 
     MemoryRisk:
       type: object
@@ -2747,6 +2784,7 @@ components:
           minimum: 0
           maximum: 1
           description: P95 per-interval CFS throttling ratio across the observation window.
+        cpuThrottlingMaxRatio: { type: number, minimum: 0, maximum: 1, description: Highest measured interval for any replica. }
         cpuPressureRatio:
           type: number
           minimum: 0
@@ -2903,7 +2941,7 @@ components:
           properties:
             available:
               type: boolean
-              description: Whether kube-state-metrics restart counter series were found.
+              description: Whether restart counters and baselines cover every attributed replica. With incomplete coverage, positive counts are lower bounds and zero is unknown.
             restarts: { type: integer, minimum: 0 }
             oomKills:
               type: integer
@@ -2911,12 +2949,13 @@ components:
               description: Containers whose latest termination was OOMKilled inside the window; repeated kills in one container are not counted individually.
             oomAvailable:
               type: boolean
-              description: False when restarts occurred but timestamped termination-reason evidence was unavailable.
+              description: False when a replica lacks restart evidence or its restarts cannot be classified. Observed OOM kills are still reported.
             throttlingAvailable:
               type: boolean
-              description: False when the container has no CPU limit or throttling series are absent.
+              description: False when throttling evidence is incomplete, including when a replica lacks a numerator, positive denominator or peak. Measured ratios are still reported.
             throttlingRatio: { type: number, minimum: 0, maximum: 1 }
             throttlingPeakRatio: { type: number, minimum: 0, maximum: 1 }
+            throttlingMaxRatio: { type: number, minimum: 0, maximum: 1, description: Highest measured interval for any replica. }
             pressureAvailable:
               type: boolean
               description: Backward-compatible aggregate availability for either CPU or memory PSI.
@@ -2948,12 +2987,15 @@ components:
       properties:
         pod: { type: string }
         uid: { type: string }
+        live: { type: boolean, description: Whether the pod UID is in the current workload inventory. }
+        restartsAvailable: { type: boolean, description: Whether this replica has a restart counter and a valid baseline for the window. }
         restarts: { type: integer, minimum: 0 }
         oomKills: { type: integer, minimum: 0 }
-        oomAvailable: { type: boolean, description: Whether timestamped termination-reason evidence was available to classify restarts. }
+        oomAvailable: { type: boolean, description: Whether this replica had no observed restarts with complete counters or had a timestamped termination reason. }
         throttlingAvailable: { type: boolean }
         throttlingRatio: { type: number, minimum: 0, maximum: 1 }
         throttlingPeakRatio: { type: number, minimum: 0, maximum: 1 }
+        throttlingMaxRatio: { type: number, minimum: 0, maximum: 1, description: Highest measured interval for this replica. }
         cpuPressureAvailable: { type: boolean }
         memoryPressureAvailable: { type: boolean }
         cpuPressureRatio: { type: number, minimum: 0, maximum: 1 }
@@ -3575,18 +3617,19 @@ components:
           minimum: 1
           maximum: 168
           default: 24
-          description: Number of forecast steps; at most 168 at 1h steps and 90 at 24h steps.
+          description: Number of forecast steps; at most 168 at 15m or 1h steps and 90 at 24h steps.
         step:
           type: string
-          enum: ["1h", "24h"]
+          enum: ["15m", "1h", "24h"]
           default: "1h"
           description: |
-            Forecast resolution. `24h` forecasts daily mean CPU and daily peak
+            Forecast resolution. Use `15m` with one or two steps to predict 15 or 30 minutes ahead.
+            `24h` forecasts daily mean CPU and daily peak
             memory for 30- and 90-day horizons; it needs at least 48 days of
             Prometheus history and no fewer days than the horizon.
         window:
           type: string
-          description: Go duration from 48h to 720h at 1h steps, or to 4320h at 24h steps. Defaults to KUBERIGHT_FORECAST_WINDOW at 1h steps and to twice the horizon (at least 48 days) at 24h steps.
+          description: Go duration from 48h to 720h at 15m or 1h steps, or to 4320h at 24h steps. Defaults to KUBERIGHT_FORECAST_WINDOW at 15m or 1h steps and to twice the horizon (at least 48 days) at 24h steps.
         confidenceLevel:
           type: number
           enum: [0.8, 0.9, 0.95]

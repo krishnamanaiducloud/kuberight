@@ -55,5 +55,6 @@ export const theme = createTheme({
     MuiTooltip: { defaultProps: { describeChild: true } },
     // A spinner is announced as a progress bar and needs a name (WCAG 4.1.2).
     MuiCircularProgress: { defaultProps: { 'aria-label': 'Loading' } },
+    MuiLinearProgress: { defaultProps: { 'aria-label': 'Loading' } },
   },
 })

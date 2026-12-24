@@ -1,5 +1,13 @@
 # Release status
 
+## Accuracy candidate
+
+App `0.1.0-rc.15` and chart `0.1.0-rc.15.1` remain under evaluation.
+See [measurement safeguards](known-limitations.md#measuring-recommendation-safety). Production approval
+requires representative held-out forecasts, controlled rollout comparisons,
+and the signed release process. Local tests do not establish these results.
+
+
 ## Catalog maintenance on December 22, 2026
 
 The [published chart](https://artifacthub.io/packages/helm/kuberight/kuberight)

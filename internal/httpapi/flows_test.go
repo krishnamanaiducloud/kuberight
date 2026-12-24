@@ -162,7 +162,7 @@ func healthyUsage(count int) *fakeUsage {
 			CPU:    steadySeries("cpu", "millicores", count, 200, 5*time.Minute),
 			Memory: steadySeries("memory", "bytes", count, 256<<20, 5*time.Minute),
 		},
-		events: usage.Events{Available: true, OOMAvailable: true},
+		events: usage.Events{Available: true, OOMAvailable: true, ThrottlingAvailable: true},
 	}
 }
 
@@ -261,6 +261,29 @@ func TestGenerateRecommendationBlocksReductionsOnPoorData(t *testing.T) {
 	}
 }
 
+func TestThrottlingCoverageRequiredOnlyForCPULimitedWorkloads(t *testing.T) {
+	for _, limited := range []bool{true, false} {
+		spec := checkoutSpec()
+		if !limited {
+			spec.Containers[0].CPULimitMilli = 0
+		}
+		source := healthyUsage(600)
+		source.events.ThrottlingAvailable = false
+		api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: spec}, Usage: source})
+		response, body := api.do(t, http.MethodPost, "/api/v1/recommendations:generate", "alice", generateBody)
+		if response.Code != http.StatusCreated {
+			t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+		}
+		quality := body["dataQuality"].(map[string]any)
+		if quality["sufficient"] != !limited || (body["cpuRequestMilli"].(float64) < 1000) == limited {
+			t.Fatalf("limited=%t request=%v quality=%v", limited, body["cpuRequestMilli"], quality)
+		}
+		if limited && !strings.Contains(strings.Join(toStrings(body["warnings"]), "|"), "CPU throttling metrics") {
+			t.Fatalf("missing coverage warning: %v", body["warnings"])
+		}
+	}
+}
+
 func TestGenerateSparseLatestSampleReturnsHeldRecommendation(t *testing.T) {
 	source := healthyUsage(1)
 	for index := range source.history.CPU.Points {
@@ -340,12 +363,17 @@ func TestGenerateRecommendationFailureModes(t *testing.T) {
 // samples to pass every validation, so it can be approved.
 func createRecommendation(t *testing.T, api testAPI, identity string) string {
 	t.Helper()
+	return createRecommendationWithReplicas(t, api, identity, 0)
+}
+
+func createRecommendationWithReplicas(t *testing.T, api testAPI, identity string, replicas int) string {
+	t.Helper()
 	cpu, memory := make([]string, 120), make([]string, 120)
 	for index := range cpu {
 		cpu[index] = strconv.Itoa(100 + index%10)
 		memory[index] = strconv.Itoa(200_000_000 + (index%10)*1_000_000)
 	}
-	payload := `{"namespace":"shop","workload":"api","container":"app","cpuRequestMilli":500,"memoryRequestBytes":536870912,"sampleIntervalSeconds":300,"cpuSamplesMilli":[` +
+	payload := `{"replicas":` + strconv.Itoa(replicas) + `,"namespace":"shop","workload":"api","container":"app","cpuRequestMilli":500,"memoryRequestBytes":536870912,"sampleIntervalSeconds":300,"cpuSamplesMilli":[` +
 		strings.Join(cpu, ",") + `],"memorySamplesBytes":[` + strings.Join(memory, ",") + `]}`
 	response, body := api.do(t, http.MethodPost, "/api/v1/recommendations", identity, payload)
 	if response.Code != http.StatusCreated {
@@ -741,6 +769,46 @@ func TestOverviewReportsCountsAndDependencies(t *testing.T) {
 }
 
 type failingStore struct{ *repository.Memory }
+
+type reconnectingStore struct{ *repository.Memory }
+
+func (reconnectingStore) Ready(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(5 * time.Second):
+		return nil // A late successful reconnect must not make this probe pass.
+	}
+}
+
+func TestReadinessBoundsReconnectAndRespectsCallerDeadline(t *testing.T) {
+	handler, err := NewHandler(fallbackConfig(), Dependencies{
+		Access: &recordingAccess{}, Repository: reconnectingStore{repository.NewMemory(1)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name    string
+		caller  time.Duration
+		maximum time.Duration
+	}{
+		{"kubelet", 10 * time.Second, 5 * time.Second},
+		{"shorter caller", 30 * time.Millisecond, time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), test.caller)
+			defer cancel()
+			resp := httptest.NewRecorder()
+			start := time.Now()
+			handler.ServeHTTP(resp, httptest.NewRequestWithContext(ctx, http.MethodGet, "/readyz", nil))
+			if elapsed := time.Since(start); elapsed >= test.maximum || resp.Code != http.StatusServiceUnavailable ||
+				!strings.Contains(resp.Body.String(), `"repository":"unavailable"`) {
+				t.Fatalf("elapsed=%v status=%d body=%s", elapsed, resp.Code, resp.Body.String())
+			}
+		})
+	}
+}
 
 func (failingStore) Ready(context.Context) error { return errors.New("database down") }
 

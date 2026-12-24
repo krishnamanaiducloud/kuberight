@@ -2,6 +2,7 @@ package optimizer
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,58 @@ func TestQuantities(t *testing.T) {
 	}
 }
 
+func TestCPUConstraintAssessmentSeparatesSignalsAndUnavailableTelemetry(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*Input)
+		status  string
+		signals []string
+	}{
+		{name: "quota throttling", mutate: func(input *Input) {
+			input.ObservedCPUThrottlingAvailable = true
+			input.ObservedCPUThrottlingRatio = 0.06
+		}, status: "constrained", signals: []string{"quota_throttling"}},
+		{name: "CPU wait pressure", mutate: func(input *Input) {
+			input.ObservedCPUPressureAvailable = true
+			input.ObservedCPUPressurePeakRatio = 0.11
+		}, status: "constrained", signals: []string{"cpu_wait_pressure"}},
+		{name: "limit saturation", mutate: func(input *Input) { input.CPULimitMilli = 1000; input.CPUSamplesMilli = samples(600, 960) }, status: "constrained", signals: []string{"limit_saturation"}},
+		{name: "combined evidence", mutate: func(input *Input) {
+			input.ObservedCPUThrottlingAvailable = true
+			input.ObservedCPUThrottlingPeakRatio = 0.3
+			input.ObservedCPUPressureAvailable = true
+			input.ObservedCPUPressureRatio = 0.06
+			input.CPULimitMilli = 1000
+			input.CPUSamplesMilli = samples(600, 960)
+		}, status: "constrained", signals: []string{"quota_throttling", "cpu_wait_pressure", "limit_saturation"}},
+		{name: "measured zero", mutate: func(input *Input) {
+			input.ObservedCPUThrottlingAvailable = true
+			input.ObservedCPUPressureAvailable = true
+		}, status: "not_observed", signals: []string{}},
+		{name: "telemetry unavailable", mutate: func(input *Input) { input.CPULimitMilli = 0 }, status: "unknown", signals: []string{}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := steadyInput()
+			test.mutate(&input)
+			assessment := mustRecommend(t, input).Assessment
+			if assessment.CPUConstraint == nil {
+				t.Fatal("CPU constraint evidence missing")
+			}
+			got := assessment.CPUConstraint
+			if got.Status != test.status || !reflect.DeepEqual(got.Signals, test.signals) {
+				t.Fatalf("CPU constraint = status %q signals %v; want %q %v", got.Status, got.Signals, test.status, test.signals)
+			}
+			if test.name == "telemetry unavailable" && (got.ThrottlingAvailable || got.PressureAvailable || got.LimitSaturationKnown) {
+				t.Fatalf("unavailable signals presented as measured: %+v", got)
+			}
+			if test.name == "measured zero" && (!got.ThrottlingAvailable || !got.PressureAvailable || got.Status == "unknown") {
+				t.Fatalf("measured zero must remain distinct from unavailable: %+v", got)
+			}
+		})
+	}
+}
+
 func TestSteadyWorkloadIsRecommendedWithEvidence(t *testing.T) {
 	recommendation := mustRecommend(t, steadyInput())
 	assessment := recommendation.Assessment
@@ -122,7 +175,7 @@ func TestSteadyWorkloadIsRecommendedWithEvidence(t *testing.T) {
 	if assessment.RiskScore < 0 || assessment.RiskScore > 1 || len(assessment.Explanation) < 2 {
 		t.Fatalf("risk %v explanation %v", assessment.RiskScore, assessment.Explanation)
 	}
-	if recommendation.Provenance.OptimizerVersion != "kuberight-optimizer/v2" {
+	if recommendation.Provenance.OptimizerVersion != "kuberight-optimizer/v3" {
 		t.Fatal("algorithm version must change with the new semantics")
 	}
 }

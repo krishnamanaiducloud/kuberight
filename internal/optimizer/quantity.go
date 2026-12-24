@@ -69,13 +69,13 @@ func ParseCPUQuantity(value string) (int64, error) {
 	}
 	if strings.HasSuffix(text, "m") {
 		milli, err := strconv.ParseFloat(strings.TrimSuffix(text, "m"), 64)
-		if err != nil || milli < 0 || math.IsInf(milli, 0) {
+		if err != nil || math.IsNaN(milli) || milli < 0 || milli > float64(maxCPUMilli) {
 			return 0, fmt.Errorf("invalid CPU quantity %q", value)
 		}
 		return int64(math.Ceil(milli)), nil
 	}
 	cores, err := strconv.ParseFloat(text, 64)
-	if err != nil || cores < 0 || math.IsInf(cores, 0) || cores > float64(maxCPUMilli)/1000 {
+	if err != nil || math.IsNaN(cores) || cores < 0 || cores > float64(maxCPUMilli)/1000 {
 		return 0, fmt.Errorf("invalid CPU quantity %q", value)
 	}
 	return int64(math.Ceil(cores * 1000)), nil
@@ -101,7 +101,7 @@ func ParseMemoryQuantity(value string) (int64, error) {
 		}
 	}
 	number, err := strconv.ParseFloat(text, 64)
-	if err != nil || number < 0 || math.IsInf(number, 0) || number*factor > float64(maxMemoryBytes) {
+	if err != nil || math.IsNaN(number) || number < 0 || number*factor > float64(maxMemoryBytes) {
 		return 0, fmt.Errorf("invalid memory quantity %q", value)
 	}
 	return int64(math.Ceil(number * factor)), nil

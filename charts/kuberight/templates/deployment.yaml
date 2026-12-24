@@ -57,13 +57,8 @@ spec:
         - name: kuberight
           image: {{ include "kuberight.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- $containerSecurityContext := deepCopy .Values.securityContext }}
-          {{- if .Values.platform.openshift }}
-          {{- $_ := unset $containerSecurityContext "runAsUser" }}
-          {{- $_ = unset $containerSecurityContext "runAsGroup" }}
-          {{- end }}
           securityContext:
-            {{- toYaml $containerSecurityContext | nindent 12 }}
+            {{- include "kuberight.containerSecurityContext" . | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080
@@ -263,6 +258,9 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.database.caSecret }}
+            {{- include "kuberight.databaseCAMount" . | nindent 12 }}
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -274,6 +272,9 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        {{- if .Values.database.caSecret }}
+        {{- include "kuberight.databaseCAVolume" . | nindent 8 }}
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

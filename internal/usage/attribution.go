@@ -272,12 +272,14 @@ type ReplicaEvents struct {
 	Pod                 string  `json:"pod"`
 	UID                 string  `json:"uid"`
 	Live                bool    `json:"live"`
+	RestartsAvailable   bool    `json:"restartsAvailable"`
 	Restarts            int64   `json:"restarts"`
 	OOMKills            int64   `json:"oomKills"`
-	OOMAvailable        bool    `json:"oomAvailable,omitempty"`
+	OOMAvailable        bool    `json:"oomAvailable"`
 	ThrottlingAvailable bool    `json:"throttlingAvailable"`
 	ThrottlingRatio     float64 `json:"throttlingRatio"`
 	ThrottlingPeakRatio float64 `json:"throttlingPeakRatio"`
+	ThrottlingMaxRatio  float64 `json:"throttlingMaxRatio,omitempty"`
 	// Availability is separate from ratios; a missing family is not a healthy zero.
 	CPUPressureAvailable    bool    `json:"cpuPressureAvailable,omitempty"`
 	CPUPressureRatio        float64 `json:"cpuPressureRatio,omitempty"`
@@ -465,13 +467,28 @@ func buildAttributionQueries(subject Subject, identity WorkloadIdentity, step ti
 	quote := strconv.Quote
 	queries := attributionQueries{owned: ownershipExpression(subject, identity), selector: subject.selector()}
 	queries.unambiguous = "(" + queries.owned + " unless on (namespace, pod) (count by (namespace, pod) (" + queries.owned + ") > 1))"
-	queries.running = "(" + queries.owned + " and on (namespace, pod) (kube_pod_status_phase{namespace=" + quote(subject.Namespace) + ",pod=~" + quote(podPattern(subject)) + `,phase="Running"} == 1))`
-	queries.cpuPerPod = "max by (pod, uid) (max by (namespace, pod) (rate(container_cpu_usage_seconds_total{" + queries.selector + "}[" + rateWindow(step) + "])) * on (namespace, pod) group_left (uid) " + queries.unambiguous + ") * 1000"
-	queries.memoryPod = "max by (pod, uid) (max by (namespace, pod) (max_over_time(container_memory_working_set_bytes{" + queries.selector + "}[" + promDuration(step) + "])) * on (namespace, pod) group_left (uid) " + queries.unambiguous + ")"
+	queries.running = "(" + queries.owned + " and on (namespace, pod, uid) (kube_pod_status_phase{namespace=" + quote(subject.Namespace) + ",pod=~" + quote(podPattern(subject)) + `,phase="Running"} == 1))`
+	queries.cpuPerPod = queries.metricByUID(subject, "rate", "container_cpu_usage_seconds_total", rateWindow(step)) + " * 1000"
+	queries.memoryPod = queries.metricByUID(subject, "max_over_time", "container_memory_working_set_bytes", promDuration(step))
 	if metric, ok := desiredReplicaMetrics[subject.Kind]; ok {
 		queries.desired = "max(" + metric[0] + "{namespace=" + quote(subject.Namespace) + "," + metric[1] + "=" + quote(subject.Workload) + "})"
 	}
 	return queries, nil
+}
+
+// Standard cAdvisor series have no pod UID. Where an exporter adds one,
+// admit it only when it matches the sole controller-owned incarnation at
+// this step. Check before reducing by pod, so a stale peak cannot displace
+// the current UID's smaller measurement. The final join also verifies the
+// workload's identity, creation bound and optional live-pod restriction.
+func (queries attributionQueries) metricByUID(subject Subject, operation, family, lookback string) string {
+	raw := func(uid string) string {
+		return operation + "(" + family + "{" + queries.selector + "," + uid + "}[" + lookback + "])"
+	}
+	owners := "max by (namespace, pod, uid) (kube_pod_owner{namespace=" + strconv.Quote(subject.Namespace) + ",pod=~" + strconv.Quote(podPattern(subject)) + `,owner_is_controller="true"})`
+	unique := "(" + owners + " unless on (namespace, pod) (count by (namespace, pod) (" + owners + ") > 1))"
+	valid := raw(`uid=""`) + " or (" + raw(`uid!=""`) + " and on (namespace, pod, uid) " + unique + ")"
+	return "max by (pod, uid) (max by (namespace, pod) (" + valid + ") * on (namespace, pod) group_left (uid) " + queries.unambiguous + ")"
 }
 
 // AttributedCPUExpression returns one CPU series per attributed pod UID, in
@@ -540,9 +557,28 @@ func newAttributionPlan(subject Subject, identity WorkloadIdentity, window Windo
 	return plan, nil
 }
 
-// subqueryRange covers the effective part of the window.
+// evidenceStart bounds events by the object's creation, not by the first
+// rounded history evaluation. A restart can occur before that evaluation.
+func (plan attributionPlan) evidenceStart() time.Time {
+	if plan.identity.CreatedAt.After(plan.start) {
+		return plan.identity.CreatedAt
+	}
+	return plan.start
+}
+
+func (plan attributionPlan) evidenceDuration() time.Duration {
+	start := plan.evidenceStart()
+	if start.After(plan.start) {
+		// Prometheus ranges are left-open. Include the creation second,
+		// even when it falls exactly on a step. Using effectiveStart as
+		// the left edge would discard the first post-creation CFS/PSI peak.
+		return plan.end.Sub(start.Truncate(time.Second)) + time.Second
+	}
+	return plan.end.Sub(start)
+}
+
 func (plan attributionPlan) subqueryRange() string {
-	return "[" + promDuration(max(plan.end.Sub(plan.effectiveStart), plan.step)) + ":" + promDuration(plan.step) + "]"
+	return "[" + promDuration(plan.evidenceDuration()) + ":" + promDuration(plan.step) + "]"
 }
 
 func (plan attributionPlan) requestedSteps() int { return int(plan.end.Sub(plan.start)/plan.step) + 1 }
@@ -568,7 +604,7 @@ func AttributedRecommendationQueryFingerprint(subject Subject, identity Workload
 		mode = AttributionLivePods
 	}
 	parts := []string{
-		"kuberight-recommendation-queries/attributed-v3", mode, identity.UID, identity.CreatedAt.UTC().Format(time.RFC3339Nano),
+		"kuberight-recommendation-queries/attributed-v4", mode, identity.UID, identity.CreatedAt.UTC().Format(time.RFC3339Nano),
 		strings.Join(pairs, ","),
 		strconv.FormatInt(plan.start.Unix(), 10), strconv.FormatInt(plan.end.Unix(), 10), strconv.FormatInt(int64(plan.step), 10),
 		plan.cpuPerPod, plan.memoryPod, plan.desired,
@@ -674,6 +710,7 @@ func (plan attributionPlan) historyRequests() historyRequests {
 // eventRequests are the per-pod restart, OOM, and throttling evaluations.
 type eventRequests struct {
 	restartsMax, restartsMin, oom, termination, throttledSum, periodsSum, peak, created *promRequest
+	cfsGaps, cfsMax, cfsCount, running, ambiguousExit                                   *promRequest
 	// Pressure stall information: the share of time the container's tasks
 	// waited for CPU or for memory reclaim. Absent unless the kubelet exports
 	// PSI (Kubernetes 1.34+ on cgroup v2).
@@ -682,35 +719,73 @@ type eventRequests struct {
 
 func (requests eventRequests) all() []*promRequest {
 	return []*promRequest{requests.restartsMax, requests.restartsMin, requests.oom, requests.termination, requests.throttledSum, requests.periodsSum, requests.peak, requests.created,
-		requests.cpuPressure, requests.cpuPressurePeak, requests.memoryPressurePeak}
+		requests.cpuPressure, requests.cpuPressurePeak, requests.memoryPressurePeak, requests.cfsGaps, requests.cfsMax, requests.cfsCount, requests.running, requests.ambiguousExit}
 }
 
 func (plan attributionPlan) eventRequests() eventRequests {
 	rng := plan.subqueryRange()
 	join := " * on (namespace, pod) group_left (uid) " + plan.unambiguous
-	terminatedStart, terminatedEnd := strconv.FormatInt(plan.effectiveStart.Unix(), 10), strconv.FormatInt(plan.end.Unix(), 10)
-	lastOOMReason := "max by (namespace, pod) (kube_pod_container_status_last_terminated_reason{" + plan.selector + `,reason="OOMKilled"})`
-	lastTerminationReason := "max by (namespace, pod) (kube_pod_container_status_last_terminated_reason{" + plan.selector + "})"
-	lastTermination := "max by (namespace, pod) (kube_pod_container_status_last_terminated_timestamp{" + plan.selector + "})"
-	recentOOM := "(" + lastOOMReason + " and on (namespace, pod) (" + lastTermination + " >= " + terminatedStart + " and " + lastTermination + " <= " + terminatedEnd + "))"
-	recentTermination := "(" + lastTerminationReason + " and on (namespace, pod) (" + lastTermination + " >= " + terminatedStart + " and " + lastTermination + " <= " + terminatedEnd + "))"
-	restarts := "max by (namespace, pod) (kube_pod_container_status_restarts_total{" + plan.selector + "})" + join
-	throttled := "sum by (pod, uid) (sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{" + plan.selector + "}[" + rateWindow(plan.step) + "]))" + join + ")"
-	periods := "sum by (pod, uid) (sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{" + plan.selector + "}[" + rateWindow(plan.step) + "]))" + join + ")"
-	cpuWaiting := "max by (pod, uid) (max by (namespace, pod) (rate(container_pressure_cpu_waiting_seconds_total{" + plan.selector + "}[" + rateWindow(plan.step) + "]))" + join + ")"
-	memoryWaiting := "max by (pod, uid) (max by (namespace, pod) (rate(container_pressure_memory_waiting_seconds_total{" + plan.selector + "}[" + rateWindow(plan.step) + "]))" + join + ")"
+	terminatedStart, terminatedEnd := strconv.FormatInt(plan.evidenceStart().Unix(), 10), strconv.FormatInt(plan.end.Unix(), 10)
+	lastOOMReason := "max by (namespace, pod, uid) (kube_pod_container_status_last_terminated_reason{" + plan.selector + `,reason="OOMKilled"})`
+	// Error/137 is ambiguous. Only a timestamped successful exit can
+	// establish a non-OOM restart. A terminal pod may never restart at all.
+	completed := "max by (namespace, pod, uid) (kube_pod_container_status_last_terminated_reason{" + plan.selector + `,reason="Completed"})`
+	exitCode := "max by (namespace, pod, uid) (kube_pod_container_status_last_terminated_exitcode{" + plan.selector + "})"
+	clean := "(" + completed + " and (" + exitCode + " == 0))"
+	unclear := "max by (namespace, pod, uid) (kube_pod_container_status_last_terminated_reason{" + plan.selector + `,reason!~"Completed|OOMKilled"})`
+	terminal := "max by (namespace, pod, uid) (kube_pod_container_status_terminated_reason{" + plan.selector + `,reason!="Completed"})`
+	lastTermination := "max by (namespace, pod, uid) (kube_pod_container_status_last_terminated_timestamp{" + plan.selector + "})"
+	inWindow := " and (" + lastTermination + " >= " + terminatedStart + " and " + lastTermination + " <= " + terminatedEnd + ")"
+	confirmed := " and on (namespace, pod, uid) " + plan.unambiguous
+	recent := inWindow + confirmed
+	ambiguous := "((" + terminal + " > 0) or (" + unclear + inWindow + "))" + confirmed
+	// Inspect raw counter scrapes. A lookback subquery could repeat a lone
+	// scrape at multiple steps or hide a reset between consecutive steps.
+	// Match the exported UID against ownership observed inside this window.
+	restarts := "kube_pod_container_status_restarts_total{" + plan.selector + "}[" + promDuration(plan.evidenceDuration()) + "]"
+	owned := " and on (namespace, pod, uid) max_over_time((" + plan.unambiguous + ")" + rng + ")"
+	maximum := "(max_over_time(" + restarts + ") and (resets(" + restarts + ") == 0))"
+	minimum := "(min_over_time(" + restarts + ") and (count_over_time(" + restarts + ") >= 2))"
+
+	// Audit scrape counts per raw series before reducing by pod. Missing
+	// pairs in both families are checked separately against running steps.
+	cfs := func(family string) string {
+		return "count_over_time(container_cpu_cfs_" + family + "periods_total{" + plan.selector + "}[" + rateWindow(plan.step) + "])"
+	}
+	throttledCount, periodCount := cfs("throttled_"), cfs("")
+	gaps := "(" + throttledCount + " unless " + periodCount + ") or (" + periodCount + " unless " + throttledCount + ") or (" + throttledCount + " != " + periodCount + ")"
+	// Pair raw series on all labels before reducing by pod. Preserve an
+	// optional cAdvisor UID across group_left so replicaValues can reject a
+	// stale incarnation without duplicating the bounded ownership expression.
+	byUID := func(operation, expression string) string {
+		grouped := operation + " by (namespace, pod, uid) (" + expression + ")"
+		return "label_replace(" + grouped + `, "kr_exported_uid", "$1", "uid", "(.+)")` + join
+	}
+	selector := "{" + plan.selector + "}[" + rateWindow(plan.step) + "]"
+	n := "rate(container_cpu_cfs_throttled_periods_total" + selector + ")"
+	d := "rate(container_cpu_cfs_periods_total" + selector + ")"
+	positive := "(" + d + " > 0)"
+	ratios := byUID("max", n+" / "+positive)
+	cpuWaiting := plan.metricByUID(plan.subject, "rate", "container_pressure_cpu_waiting_seconds_total", rateWindow(plan.step))
+	memoryWaiting := plan.metricByUID(plan.subject, "rate", "container_pressure_memory_waiting_seconds_total", rateWindow(plan.step))
 	return eventRequests{
 		cpuPressure:        plan.instantRequest("avg_over_time((" + cpuWaiting + ")" + rng + ")"),
 		cpuPressurePeak:    plan.instantRequest("quantile_over_time(0.95, (" + cpuWaiting + ")" + rng + ")"),
 		memoryPressurePeak: plan.instantRequest("quantile_over_time(0.95, (" + memoryWaiting + ")" + rng + ")"),
-		restartsMax:        plan.instantRequest("max by (pod, uid) (max_over_time((" + restarts + ")" + rng + "))"),
-		restartsMin:        plan.instantRequest("min by (pod, uid) (min_over_time((" + restarts + ")" + rng + "))"),
-		oom:                plan.instantRequest("max by (pod, uid) (max_over_time((" + recentOOM + join + ")" + rng + "))"),
-		termination:        plan.instantRequest("max by (pod, uid) (max_over_time((" + recentTermination + join + ")" + rng + "))"),
-		throttledSum:       plan.instantRequest("sum_over_time((" + throttled + ")" + rng + ")"),
-		periodsSum:         plan.instantRequest("sum_over_time((" + periods + ")" + rng + ")"),
-		peak:               plan.instantRequest("quantile_over_time(0.95, (" + throttled + " / (" + periods + " > 0))" + rng + ")"),
-		created:            plan.instantRequest(plan.podCreatedExpression()),
+		restartsMax:        plan.instantRequest("max by (pod, uid) (" + maximum + owned + ")"),
+		restartsMin:        plan.instantRequest("min by (pod, uid) (" + minimum + owned + ")"),
+		oom:                plan.instantRequest("max by (pod, uid) (max_over_time((" + lastOOMReason + recent + ")" + rng + "))"),
+		termination:        plan.instantRequest("max by (pod, uid) (max_over_time((" + clean + recent + ")" + rng + "))"),
+		ambiguousExit:      plan.instantRequest("max by (pod, uid) (max_over_time((" + ambiguous + ")" + rng + "))"),
+		throttledSum:       plan.instantRequest("sum_over_time((" + byUID("sum", n+" and "+positive) + ")" + rng + ")"),
+		periodsSum:         plan.instantRequest("sum_over_time((" + byUID("sum", positive+" and "+n) + ")" + rng + ")"),
+		peak:               plan.instantRequest("quantile_over_time(0.95, (" + ratios + ")" + rng + ")"),
+		cfsMax:             plan.instantRequest("max_over_time((" + ratios + ")" + rng + ")"),
+		cfsGaps:            plan.instantRequest("count_over_time((" + byUID("max", gaps) + ")" + rng + ")"),
+		// Idle intervals with both counters but no periods are measured.
+		cfsCount: plan.instantRequest("count_over_time((" + byUID("max", n+" and "+d) + ")" + rng + ")"),
+		running:  plan.instantRequest("count_over_time((max by (pod, uid) (" + plan.running + "))" + rng + ")"),
+		created:  plan.instantRequest(plan.podCreatedExpression()),
 	}
 }
 
@@ -740,12 +815,25 @@ func resultQuality(result metrics.RangeResult) (duplicate, anomalous int) {
 // replicaValues indexes an instant per-pod result by pod and UID, and records
 // any revision label.
 func replicaValues(result metrics.RangeResult, revisions map[replicaKey]string) map[replicaKey]float64 {
+	return collectReplicaValues(result, revisions, false)
+}
+
+// A tagged and an untagged source can report the same replica. Use the
+// larger peak or coverage count, never the sum of ratios or overlapping time.
+func replicaMaxValues(result metrics.RangeResult) map[replicaKey]float64 {
+	return collectReplicaValues(result, nil, true)
+}
+
+func collectReplicaValues(result metrics.RangeResult, revisions map[replicaKey]string, useMax bool) map[replicaKey]float64 {
 	values := map[replicaKey]float64{}
 	for _, series := range result.Series {
 		if len(series.Samples) == 0 {
 			continue
 		}
 		key := replicaKey{pod: series.Labels["pod"], uid: series.Labels["uid"]}
+		if exported := series.Labels["kr_exported_uid"]; exported != "" && exported != key.uid {
+			continue
+		}
 		if key.pod == "" || key.uid == "" || !dnsSubdomain.MatchString(key.pod) || !uidToken.MatchString(key.uid) {
 			continue
 		}
@@ -753,7 +841,13 @@ func replicaValues(result metrics.RangeResult, revisions map[replicaKey]string) 
 		if math.IsNaN(value) || math.IsInf(value, 0) {
 			continue
 		}
-		values[key] += value
+		if useMax {
+			if current, ok := values[key]; !ok || value > current {
+				values[key] = value
+			}
+		} else {
+			values[key] += value
+		}
 		if revision := series.Labels["created_by_name"]; revisions != nil && revision != "" {
 			revisions[key] = revision
 		}
@@ -1053,7 +1147,7 @@ func coverageFor(plan attributionPlan, summary populationSummary, evidence repli
 		switch {
 		case observation.RunningSamples >= 2 && (observation.CPUSamples == 0 || observation.MemorySamples == 0):
 			result.MissingReplicas++
-		case established && (observation.CPUSamples == 0 || observation.MemorySamples == 0):
+		case observation.Active && (observation.CPUSamples == 0 || observation.MemorySamples == 0):
 			result.MissingReplicas++
 		}
 		if established {
@@ -1083,6 +1177,9 @@ func coverageFor(plan attributionPlan, summary populationSummary, evidence repli
 	}
 	if summary.active == 0 {
 		issue("the workload had no running replicas in the observation window")
+	}
+	if !batch && result.ActiveReplicas < int(identity.ExpectedReplicas) {
+		issue("only %d active replicas were resolved for %d desired by the Kubernetes API", result.ActiveReplicas, identity.ExpectedReplicas)
 	}
 	if summary.active > 0 && summary.runTime == 0 {
 		issue("kube-state-metrics ownership series are unavailable, so no usage can be attributed to the current workload UID")
@@ -1220,19 +1317,32 @@ func (source *Source) EventsForIdentity(ctx context.Context, subject Subject, id
 	restartsMax, restartsMin, oom, throttledSum, periodsSum, peak, created := requests.restartsMax, requests.restartsMin, requests.oom, requests.throttledSum, requests.periodsSum, requests.peak, requests.created
 	maxima, minima := replicaValues(restartsMax.result, nil), replicaValues(restartsMin.result, nil)
 	oomValues, terminationValues := replicaValues(oom.result, nil), replicaValues(requests.termination.result, nil)
-	throttledValues, periodValues, peakValues := replicaValues(throttledSum.result, nil), replicaValues(periodsSum.result, nil), replicaValues(peak.result, nil)
+	ambiguousExits := replicaValues(requests.ambiguousExit.result, nil)
+	throttledValues, periodValues, peakValues := replicaValues(throttledSum.result, nil), replicaValues(periodsSum.result, nil), replicaMaxValues(peak.result)
+	cfsGaps := replicaValues(requests.cfsGaps.result, nil)
+	cfsMax, cfsCount := replicaMaxValues(requests.cfsMax.result), replicaMaxValues(requests.cfsCount.result)
+	running := replicaValues(requests.running.result, nil)
 	createdValues := replicaValues(created.result, nil)
 	cpuPressure, cpuPressurePeak := replicaValues(requests.cpuPressure.result, nil), replicaValues(requests.cpuPressurePeak.result, nil)
 	memoryPressurePeak := replicaValues(requests.memoryPressurePeak.result, nil)
 
 	live := map[replicaKey]bool{}
 	keys := map[replicaKey]bool{}
+	active := 0
 	for _, pod := range identity.Pods {
+		if pod.Active() {
+			active++
+		}
 		key := replicaKey{pod: pod.Name, uid: pod.UID}
 		live[key] = true
 		keys[key] = true
 	}
-	for _, values := range []map[replicaKey]float64{maxima, oomValues, periodValues} {
+	// A replaced pod may appear in only one family. Include it in the
+	// denominator even if all we know is its creation time or a pressure peak.
+	for _, values := range []map[replicaKey]float64{
+		maxima, minima, createdValues, oomValues, terminationValues, ambiguousExits,
+		throttledValues, periodValues, peakValues, cfsGaps, cfsMax, cfsCount, running, cpuPressure, cpuPressurePeak, memoryPressurePeak,
+	} {
 		for key := range values {
 			keys[key] = true
 		}
@@ -1247,61 +1357,74 @@ func (source *Source) EventsForIdentity(ctx context.Context, subject Subject, id
 		}
 		return ordered[left].uid < ordered[right].uid
 	})
-	events := Events{Available: len(maxima) > 0, OOMAvailable: len(maxima) > 0, Replicas: make([]ReplicaEvents, 0, len(ordered))}
+	// Aggregate availability means complete coverage. Preserve observed
+	// positives as lower bounds even when another replica is missing data.
+	covered := len(ordered) > 0 && (batchKind(subject.Kind) || active >= int(identity.ExpectedReplicas))
+	events := Events{Available: covered, OOMAvailable: covered, ThrottlingAvailable: covered, CPUPressureAvailable: covered, MemoryPressureAvailable: covered, Replicas: make([]ReplicaEvents, 0, len(ordered))}
 	for _, key := range ordered {
 		replica := ReplicaEvents{Pod: key.pod, UID: key.uid, Live: live[key]}
 		if value, ok := maxima[key]; ok {
-			// A pod created inside the window started its counter at zero.
-			baseline := minima[key]
-			if at, known := createdValues[key]; known && !time.Unix(int64(at), 0).Before(plan.effectiveStart) {
-				baseline = 0
+			// Only a pod created inside the window has a known zero baseline.
+			baseline, known := minima[key]
+			if at, found := createdValues[key]; found && at >= float64(plan.evidenceStart().Unix()) && at <= float64(plan.end.Unix()) {
+				baseline, known = 0, true
 			}
-			replica.Restarts = int64(math.Round(math.Max(0, value-baseline)))
-			events.Restarts += replica.Restarts
+			if known && baseline >= 0 && value >= baseline {
+				replica.RestartsAvailable = true
+				replica.Restarts = int64(math.Round(value - baseline))
+				events.Restarts += replica.Restarts
+			}
 		}
-		replica.OOMAvailable = replica.Restarts == 0 || terminationValues[key] > 0
-		if !replica.OOMAvailable {
-			events.OOMAvailable = false
-		}
+		events.Available = events.Available && replica.RestartsAvailable
+		// KSM exposes only the most recent termination. A successful final
+		// restart cannot classify earlier restarts on the same pod.
+		replica.OOMAvailable = replica.RestartsAvailable && ambiguousExits[key] == 0 &&
+			(replica.Restarts == 0 || (replica.Restarts == 1 && terminationValues[key] > 0))
 		if value, ok := oomValues[key]; ok && value > 0 {
 			replica.OOMKills = int64(math.Round(math.Max(1, value)))
 			replica.OOMAvailable = true
 			events.OOMKills += replica.OOMKills
 		}
-		if denominator, ok := periodValues[key]; ok && denominator > 0 {
-			replica.ThrottlingAvailable = true
-			replica.ThrottlingRatio = math.Min(1, math.Max(0, throttledValues[key]/denominator))
-			events.ThrottlingAvailable = true
+		events.OOMAvailable = events.OOMAvailable && replica.OOMAvailable
+		numerator, measured := throttledValues[key]
+		if denominator := periodValues[key]; denominator > 0 && measured && numerator >= 0 {
+			replica.ThrottlingAvailable = cfsGaps[key] == 0 && running[key] > 0 && cfsCount[key] >= running[key]
+			replica.ThrottlingRatio = math.Min(1, numerator/denominator)
 			events.ThrottlingRatio = math.Max(events.ThrottlingRatio, replica.ThrottlingRatio)
 		}
-		if value, ok := peakValues[key]; ok {
-			replica.ThrottlingPeakRatio = math.Min(1, math.Max(0, value))
+		if value, ok := peakValues[key]; ok && value >= 0 {
+			replica.ThrottlingPeakRatio = math.Min(1, value)
 			events.ThrottlingPeakRatio = math.Max(events.ThrottlingPeakRatio, replica.ThrottlingPeakRatio)
+		} else {
+			replica.ThrottlingAvailable = false
 		}
+		if value, ok := cfsMax[key]; ok && value >= 0 {
+			replica.ThrottlingMaxRatio = math.Min(1, value)
+			events.ThrottlingMaxRatio = math.Max(events.ThrottlingMaxRatio, replica.ThrottlingMaxRatio)
+		} else {
+			replica.ThrottlingAvailable = false
+		}
+		events.ThrottlingAvailable = events.ThrottlingAvailable && replica.ThrottlingAvailable
 		ratio := func(value float64) float64 { return math.Min(1, math.Max(0, value)) }
 		if value, ok := cpuPressure[key]; ok {
 			replica.CPUPressureRatio = ratio(value)
-			replica.CPUPressureAvailable = true
-			events.PressureAvailable = true
-			events.CPUPressureAvailable = true
 			events.CPUPressureRatio = math.Max(events.CPUPressureRatio, replica.CPUPressureRatio)
 		}
 		if value, ok := cpuPressurePeak[key]; ok {
 			replica.CPUPressurePeakRatio = ratio(value)
-			replica.CPUPressureAvailable = true
-			events.PressureAvailable = true
-			events.CPUPressureAvailable = true
+			_, replica.CPUPressureAvailable = cpuPressure[key]
 			events.CPUPressurePeakRatio = math.Max(events.CPUPressurePeakRatio, replica.CPUPressurePeakRatio)
 		}
 		if value, ok := memoryPressurePeak[key]; ok {
 			replica.MemoryPressurePeakRatio = ratio(value)
 			replica.MemoryPressureAvailable = true
-			events.PressureAvailable = true
-			events.MemoryPressureAvailable = true
 			events.MemoryPressurePeakRatio = math.Max(events.MemoryPressurePeakRatio, replica.MemoryPressurePeakRatio)
 		}
+		events.CPUPressureAvailable = events.CPUPressureAvailable && replica.CPUPressureAvailable
+		events.MemoryPressureAvailable = events.MemoryPressureAvailable && replica.MemoryPressureAvailable
 		events.Replicas = append(events.Replicas, replica)
 	}
+	events.PressureAvailable = events.CPUPressureAvailable || events.MemoryPressureAvailable
 	return events, nil
 }
 

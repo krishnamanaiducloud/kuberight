@@ -150,6 +150,48 @@ func TestPlanRejectsWindowsBeforeTheWorkloadExisted(t *testing.T) {
 	}
 }
 
+func TestFirstObservationAfterCreationRetainsStartupEvents(t *testing.T) {
+	start := time.Date(2026, 12, 24, 5, 45, 0, 0, time.UTC)
+	window := Window{Duration: 10 * time.Minute, Step: 5 * time.Minute, End: start.Add(10 * time.Minute)}
+	for _, test := range []struct{ created, seconds int }{
+		{-27, 600}, {0, 600}, {27, 574}, {300, 301}, {589, 12},
+	} {
+		identity := attributedIdentity()
+		identity.CreatedAt = start.Add(time.Duration(test.created) * time.Second)
+		identity.Pods, identity.ExpectedReplicas = identity.Pods[:1], 1
+		pod := &identity.Pods[0]
+		pod.CreatedAt = identity.CreatedAt
+		plan, err := newAttributionPlan(subject, identity, window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := plan.eventRequests()
+		rng := fmt.Sprintf("[%ds:300s]", test.seconds)
+		for _, request := range []*promRequest{req.cfsMax, req.cpuPressure, req.memoryPressurePeak, req.running, plan.historyRequests().podCPU} {
+			if !strings.Contains(request.expression, rng) {
+				t.Errorf("created at %+ds: first observation lost, want %s, got %s", test.created, rng, plan.subqueryRange())
+				break
+			}
+		}
+		if !strings.Contains(req.restartsMax.expression, fmt.Sprintf("[%ds]", test.seconds)) ||
+			!strings.Contains(req.oom.expression, fmt.Sprintf(">= %d", max(start.Unix(), identity.CreatedAt.Unix()))) {
+			t.Errorf("created at %+ds: restart or OOM evidence omits the startup period", test.created)
+		}
+		if test.created <= 0 {
+			continue
+		}
+		key := replicaKey{pod: pod.Name, uid: pod.UID}
+		one := func(v float64) metrics.RangeResult { return perPod(window.End, map[replicaKey]float64{key: v}) }
+		fake := &scriptedPrometheus{responses: map[string]metrics.RangeResult{
+			req.restartsMin.expression: one(1), req.restartsMax.expression: one(1), req.created.expression: one(float64(pod.CreatedAt.Unix())),
+		}}
+		events, err := NewSource(fake).EventsForIdentity(context.Background(), subject, identity, window)
+		if err != nil || !events.Available || events.Restarts != 1 || events.OOMAvailable {
+			t.Errorf("created at %+ds: startup restart must remain unclassified, events=%+v err=%v", test.created, events, err)
+		}
+	}
+}
+
 // scriptedPrometheus answers the exact requests of one plan.
 type scriptedPrometheus struct {
 	mu        sync.Mutex
@@ -301,6 +343,67 @@ func TestHistoryThreeExpectedOneReportingIsIncomplete(t *testing.T) {
 		if !strings.Contains(issuesOf(history), required) {
 			t.Fatalf("issues lack %q: %s", required, issuesOf(history))
 		}
+	}
+}
+
+func TestHistoryStaleDesiredCountCannotHideMissingReplica(t *testing.T) {
+	identity := attributedIdentity()
+	identity.Pods = identity.Pods[:1]
+	// Inventory and kube-state-metrics can disagree after scaling or an
+	// outage. An old desired gauge must not override the current API count.
+	s := completeScenario(identity)
+	s.desired, s.running, s.cpu, s.memory = constantSteps(1), constantSteps(1), constantSteps(1), constantSteps(1)
+	history, err := runScenario(t, identity, s)
+	if err != nil || history.ReplicaCoverage.Complete || !strings.Contains(issuesOf(history), "active replicas") {
+		t.Fatalf("one reporter certified two desired replicas: coverage=%+v err=%v", history.ReplicaCoverage, err)
+	}
+}
+
+func TestHistoryMissingNewBusiestReplica(t *testing.T) {
+	identity := attributedIdentity()
+	identity.Pods[1].CreatedAt = unitEnd.Add(-2 * time.Minute)
+	s := completeScenario(identity)
+	s.desired, s.running, s.cpu, s.memory = constantSteps(1), constantSteps(1), constantSteps(1), constantSteps(1)
+	missing := replicaKey{pod: identity.Pods[1].Name, uid: identity.Pods[1].UID}
+	for _, samples := range []map[replicaKey]float64{s.podRunning, s.podCPU, s.podMemory, s.ownedNow} {
+		delete(samples, missing)
+	}
+	history, err := runScenario(t, identity, s)
+	if err != nil || history.ReplicaCoverage.Complete || history.ReplicaCoverage.MissingReplicas != 1 {
+		t.Fatalf("a newly running replica has no metrics: coverage=%+v err=%v", history.ReplicaCoverage, err)
+	}
+}
+
+func TestEventAggregateRequiresEveryExpectedReplica(t *testing.T) {
+	for _, test := range []struct {
+		name                 string
+		omitPod, completeCFS bool
+	}{
+		{"stale desired count", true, false},
+		{"missing pressure", false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity := attributedIdentity()
+			if test.omitPod {
+				identity.Pods = identity.Pods[:1]
+			}
+			requests := unitPlan(t, identity).eventRequests()
+			first := replicaKey{pod: identity.Pods[0].Name, uid: identity.Pods[0].UID}
+			one := perPod(unitEnd, map[replicaKey]float64{first: 0.7})
+			all := perPod(unitEnd, livePods(identity, 0))
+			fake := &scriptedPrometheus{responses: map[string]metrics.RangeResult{
+				requests.restartsMax.expression: all, requests.restartsMin.expression: all,
+				requests.throttledSum.expression: all, requests.periodsSum.expression: perPod(unitEnd, livePods(identity, 100)), requests.peak.expression: all,
+				requests.cfsMax.expression: all, requests.cfsCount.expression: perPod(unitEnd, livePods(identity, 12)), requests.running.expression: perPod(unitEnd, livePods(identity, 12)),
+				requests.cpuPressure.expression: one, requests.cpuPressurePeak.expression: one, requests.memoryPressurePeak.expression: one,
+			}}
+			events, err := NewSource(fake).EventsForIdentity(context.Background(), subject, identity, unitWindow)
+			if err != nil || events.ThrottlingAvailable != test.completeCFS || events.Available == test.omitPod || events.OOMAvailable == test.omitPod ||
+				events.PressureAvailable || events.CPUPressureAvailable || events.MemoryPressureAvailable ||
+				events.CPUPressureRatio != 0.7 || events.MemoryPressurePeakRatio != 0.7 {
+				t.Fatalf("partial event coverage: events=%+v err=%v", events, err)
+			}
+		})
 	}
 }
 
@@ -585,6 +688,84 @@ func TestEventsIncludeReplacedPodsAndUseCreationAwareRestartBaselines(t *testing
 	}
 }
 
+func TestEventCoverageRequiresMeasuredValuesForEveryReplica(t *testing.T) {
+	identity := attributedIdentity()
+	requests := unitPlan(t, identity).eventRequests()
+	first := replicaKey{pod: identity.Pods[0].Name, uid: identity.Pods[0].UID}
+	second := replicaKey{pod: identity.Pods[1].Name, uid: identity.Pods[1].UID}
+	replaced := replicaKey{pod: "web-api-old-zzzzz", uid: "pod-uid-old"}
+	both := func(value float64) metrics.RangeResult { return perPod(unitEnd, livePods(identity, value)) }
+	one := func(key replicaKey, value float64) metrics.RangeResult {
+		return perPod(unitEnd, map[replicaKey]float64{key: value})
+	}
+	for name, test := range map[string]struct {
+		overrides                 map[*promRequest]metrics.RangeResult
+		restarts, oom, throttling bool
+	}{
+		"measured zero":           {nil, true, true, true},
+		"missing restart counter": {map[*promRequest]metrics.RangeResult{requests.restartsMax: one(first, 0)}, false, false, true},
+		"missing baseline":        {map[*promRequest]metrics.RangeResult{requests.restartsMin: one(first, 0)}, false, false, true},
+		"invalid baseline":        {map[*promRequest]metrics.RangeResult{requests.restartsMin: both(1)}, false, false, true},
+		"created in window": {map[*promRequest]metrics.RangeResult{
+			requests.restartsMin: one(first, 0), requests.created: one(second, float64(unitEnd.Add(-time.Minute).Unix())),
+		}, true, true, true},
+		"unclassified restart": {map[*promRequest]metrics.RangeResult{requests.restartsMax: both(1), requests.termination: one(first, 1)}, true, false, true},
+		"positive OOM classifies restart": {map[*promRequest]metrics.RangeResult{
+			requests.restartsMax: both(1), requests.termination: one(first, 1), requests.oom: one(second, 1),
+		}, true, true, true},
+		"missing numerator":               {map[*promRequest]metrics.RangeResult{requests.throttledSum: one(first, 0)}, true, true, false},
+		"missing denominator":             {map[*promRequest]metrics.RangeResult{requests.periodsSum: one(first, 100)}, true, true, false},
+		"zero denominator":                {map[*promRequest]metrics.RangeResult{requests.periodsSum: both(0)}, true, true, false},
+		"missing peak":                    {map[*promRequest]metrics.RangeResult{requests.peak: one(first, 0)}, true, true, false},
+		"missing interval maximum":        {map[*promRequest]metrics.RangeResult{requests.cfsMax: one(first, 0)}, true, true, false},
+		"missing running evidence":        {map[*promRequest]metrics.RangeResult{requests.running: one(first, 12)}, true, true, false},
+		"missing CFS observations":        {map[*promRequest]metrics.RangeResult{requests.cfsCount: one(first, 12)}, true, true, false},
+		"partial CFS observations":        {map[*promRequest]metrics.RangeResult{requests.cfsCount: both(11)}, true, true, false},
+		"mismatched CFS scrapes":          {map[*promRequest]metrics.RangeResult{requests.cfsGaps: one(first, 1)}, true, true, false},
+		"historical UID with no counters": {map[*promRequest]metrics.RangeResult{requests.created: one(replaced, float64(identity.CreatedAt.Unix()))}, false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &scriptedPrometheus{responses: map[string]metrics.RangeResult{
+				requests.restartsMax.expression: both(0), requests.restartsMin.expression: both(0),
+				requests.throttledSum.expression: both(0), requests.periodsSum.expression: both(100), requests.peak.expression: both(0),
+				requests.cfsMax.expression: both(0), requests.cfsCount.expression: both(12), requests.running.expression: both(12),
+			}}
+			for query, response := range test.overrides {
+				fake.responses[query.expression] = response
+			}
+			events, err := NewSource(fake).EventsForIdentity(context.Background(), subject, identity, unitWindow)
+			if err != nil || events.Available != test.restarts || events.OOMAvailable != test.oom || events.ThrottlingAvailable != test.throttling {
+				t.Fatalf("events = %+v, err = %v", events, err)
+			}
+		})
+	}
+}
+
+func TestIncompleteEventCoveragePreservesMeasuredHarm(t *testing.T) {
+	identity := attributedIdentity()
+	requests := unitPlan(t, identity).eventRequests()
+	first := replicaKey{pod: identity.Pods[0].Name, uid: identity.Pods[0].UID}
+	one := func(value float64) metrics.RangeResult {
+		return perPod(unitEnd, map[replicaKey]float64{first: value})
+	}
+	fake := &scriptedPrometheus{responses: map[string]metrics.RangeResult{
+		requests.restartsMax.expression: one(7), requests.restartsMin.expression: one(5), requests.oom.expression: one(1),
+		requests.throttledSum.expression: one(20), requests.periodsSum.expression: one(100), requests.peak.expression: one(0.4),
+		requests.cfsMax.expression: one(0.4), requests.cfsCount.expression: one(12), requests.running.expression: one(12),
+	}}
+	events, err := NewSource(fake).EventsForIdentity(context.Background(), subject, identity, unitWindow)
+	if err != nil || events.Available || events.OOMAvailable || events.ThrottlingAvailable || len(events.Replicas) != 2 {
+		t.Fatalf("missing replica was treated as measured: %+v, err = %v", events, err)
+	}
+	if events.Restarts != 2 || events.OOMKills != 1 || events.ThrottlingRatio != 0.2 || events.ThrottlingPeakRatio != 0.4 {
+		t.Fatalf("observed harm was lost: %+v", events)
+	}
+	measured, missing := events.Replicas[0], events.Replicas[1]
+	if !measured.RestartsAvailable || !measured.OOMAvailable || !measured.ThrottlingAvailable || missing.RestartsAvailable || missing.OOMAvailable || missing.ThrottlingAvailable {
+		t.Fatalf("per-UID availability was lost: %+v", events.Replicas)
+	}
+}
+
 func TestAttributedFingerprintChangesWithPodUIDModeAndCreation(t *testing.T) {
 	identity := attributedIdentity()
 	window := Window{Duration: time.Hour, Step: time.Minute, End: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}
@@ -642,6 +823,29 @@ func TestAttributionQueriesStayWithinPrometheusExpressionBound(t *testing.T) {
 		}
 		if value == subject && (historyErr == nil || !errors.Is(historyErr, ErrNoData) || eventsErr != nil || len(fake.seen) == 0) {
 			t.Fatalf("ordinary names must be queried: history=%v events=%v", historyErr, eventsErr)
+		}
+	}
+}
+
+func TestCFSQueryLengthForLiveReplicas(t *testing.T) {
+	id := attributedIdentity()
+	id.Pods = nil
+	id.LivePodsOnly = true
+	id.Owners = []OwnerIdentity{{Kind: "ReplicaSet", Name: "steady-web-api-aaaa1", UID: "new"}}
+	for i := 0; i < 20; i++ {
+		id.Pods = append(id.Pods, PodIdentity{
+			Name: fmt.Sprintf("web-api-aaaa1-%05d", i), UID: fmt.Sprintf("d135c4e2-f7e9-42f1-80a2-%012d", i),
+			CreatedAt: id.CreatedAt.Add(time.Hour), Phase: "Running",
+		})
+	}
+	id.ExpectedReplicas = int32(len(id.Pods))
+	plan, err := newAttributionPlan(Subject{Namespace: "performance-validation", Kind: "Deployment", Workload: "steady-web-api", Container: "container-1"}, id, unitWindow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range plan.eventRequests().all() {
+		if len(r.expression) > maximumExpressionBytes {
+			t.Errorf("event query length=%d exceeds %d", len(r.expression), maximumExpressionBytes)
 		}
 	}
 }

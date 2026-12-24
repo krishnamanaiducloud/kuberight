@@ -125,10 +125,18 @@ func exceedance(samples []float64, threshold int64) *float64 {
 }
 
 func nearLimit(samples []float64, limit int64) *float64 {
-	if limit <= 0 {
+	if limit <= 0 || len(samples) == 0 {
 		return nil
 	}
-	return exceedance(samples, int64(math.Floor(float64(limit)*pinnedLimitFraction))-1)
+	threshold := float64(limit) * pinnedLimitFraction
+	near := 0
+	for _, sample := range samples {
+		if sample >= threshold {
+			near++
+		}
+	}
+	share := math.Round(float64(near)/float64(len(samples))*exceedanceRoundingDecimals) / exceedanceRoundingDecimals
+	return &share
 }
 
 func measure(samples []float64, request, limit int64) Exceedance {

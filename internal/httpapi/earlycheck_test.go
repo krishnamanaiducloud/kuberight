@@ -71,6 +71,41 @@ func TestEarlyVerificationFlagsSevereRegressionsWithinMinutes(t *testing.T) {
 	}
 }
 
+func TestMissingEventEvidenceCannotProduceAVerdict(t *testing.T) {
+	for name, test := range map[string]struct {
+		update func(*usage.Events)
+		reason string
+	}{
+		"missing restart series": {func(events *usage.Events) { events.Replicas[0].RestartsAvailable = false }, "restart and OOM evidence"},
+		"unclassified OOM":       {func(events *usage.Events) { events.OOMAvailable = false }, "restart and OOM evidence"},
+		"unclassified replica":   {func(events *usage.Events) { events.Replicas[1].OOMAvailable = false }, "restart and OOM evidence"},
+		"missing CFS":            {func(events *usage.Events) { events.Replicas[1].ThrottlingAvailable = false }, "CPU throttling evidence"},
+		"duplicate UID":          {func(events *usage.Events) { events.Replicas[1] = events.Replicas[0] }, "duplicate pod"},
+		"incomplete with OOM": {func(events *usage.Events) {
+			events.Available, events.OOMAvailable, events.OOMKills = false, false, 1
+			events.Replicas[0].OOMKills = 1
+			events.Replicas[1].RestartsAvailable = false
+		}, "at least 1 OOM kill"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, age := range []time.Duration{10 * time.Minute, 2 * time.Hour} {
+				api, verifier, record := earlyVerifier(t, test.update, age)
+				want := VerificationInconclusive
+				if age < time.Hour {
+					want = VerificationPending
+					verifier.PassRecent(context.Background())
+				} else {
+					verifier.Pass(context.Background())
+				}
+				outcome, err := api.store.GetVerificationOutcome(context.Background(), record.ID)
+				if err != nil || outcome.Status != want || outcome.EvidenceComplete || len(outcome.Checks) != 0 || !strings.Contains(strings.Join(outcome.Reasons, " "), test.reason) {
+					t.Fatalf("age=%s outcome=%+v err=%v", age, outcome, err)
+				}
+			}
+		})
+	}
+}
+
 func TestVerificationFollowsALiveChangeAfterANewerRecommendation(t *testing.T) {
 	// The change has been live for two hours, past the early checks, and
 	// its container was OOM-killed. A newer recommendation for the same

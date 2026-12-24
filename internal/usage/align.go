@@ -12,6 +12,20 @@ import "time"
 // points merged this way. Without a shared timestamp the series are returned
 // unchanged.
 func AlignPoints(cpu, memory Series) (alignedCPU, alignedMemory Series, folded int) {
+	// The normal path has already aligned, strictly ordered Prometheus
+	// timestamps. Do not allocate two full-window maps to rediscover that.
+	if len(cpu.Points) == len(memory.Points) {
+		paired := true
+		for i, p := range cpu.Points {
+			if !p.Timestamp.Equal(memory.Points[i].Timestamp) || (i > 0 && !p.Timestamp.After(cpu.Points[i-1].Timestamp)) {
+				paired = false
+				break
+			}
+		}
+		if paired {
+			return cpu, memory, 0
+		}
+	}
 	shared := map[time.Time]bool{}
 	memoryAt := make(map[time.Time]bool, len(memory.Points))
 	for _, point := range memory.Points {

@@ -57,7 +57,7 @@ export function Efficiency({ title, description }: { title: string; description:
           </TextField>
         </Stack>
       </PageHeader>
-      {query.isFetching && <LinearProgress sx={{ mb: 2 }} />}
+      {query.isFetching && <LinearProgress aria-label="Loading efficiency data" sx={{ mb: 2 }} />}
       {query.error && <Alert severity="error" sx={{ mb: 2 }}>{query.error instanceof ApiError ? query.error.message : 'Efficiency could not be calculated.'}</Alert>}
       {data?.status.available === false && <Alert severity="info" sx={{ mb: 2 }}>{data.status.reason}</Alert>}
 

@@ -9,6 +9,7 @@ package usage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -187,6 +188,138 @@ func buildReplayFixture() *replayFixture {
 	steady[0].oom = true
 	steady[0].oomAt = replayStart.Add(-time.Hour) // Persistent reason must not count as a current-window OOM.
 	all(steady)
+
+	fixture.replicaSet("staleuid", "staleuid-aaaa1", replayCreated, replayOrigin, replayEnd)
+	fixture.desired("Deployment", "deployment", "staleuid", replayOrigin, replayEnd, constant(2))
+	uidPods := steadyPods("staleuid", "aaaa1", 2, replayOrigin, replayEnd, 100)
+	uidPods[1].cpuMilli, uidPods[1].memoryBytes, uidPods[1].cpuPressure = constant(1900), 3<<30, 0.9
+	all(uidPods)
+	// cAdvisor-compatible exporters sometimes retain the UID. Simulate
+	// samples for the old incarnation arriving after the name was reused.
+	for family, samples := range fixture.series {
+		if strings.HasPrefix(family, "container_") {
+			for _, series := range samples {
+				switch series.labels["pod"] {
+				case uidPods[0].name:
+					series.labels["uid"] = uidPods[0].uid
+				case uidPods[1].name:
+					series.labels["uid"] = "previous"
+				}
+			}
+		}
+	}
+
+	// A cgroup kill can appear as Error/137 in Kind. The exit status alone
+	// neither confirms an OOM nor rules one out. Also exercise an unchanged
+	// restart counter when a pod is terminal and not restarted.
+	fixture.replicaSet("exit", "exit-aaaa1", replayCreated, replayOrigin, replayEnd)
+	fixture.desired("Deployment", "deployment", "exit", replayOrigin, replayEnd, constant(4))
+	exitPods := steadyPods("exit", "aaaa1", 4, replayOrigin, replayEnd, 150)
+	all(exitPods)
+	for i, pod := range exitPods {
+		labels := map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "container": "app"}
+		if i == 3 {
+			labels["reason"] = "Error"
+			fixture.add("kube_pod_container_status_terminated_reason", labels, replayMiddle, replayEnd, constant(1))
+			continue
+		}
+		for _, series := range fixture.series["kube_pod_container_status_restarts_total"] {
+			if series.labels["uid"] == pod.uid {
+				for at := range series.samples {
+					if at >= replayMiddle.Unix() {
+						series.samples[at] = []float64{1, 1, 2}[i]
+					}
+				}
+			}
+		}
+		reason, code := "Completed", 0.0
+		if i == 0 {
+			reason, code = "Error", 137
+		}
+		fixture.add("kube_pod_container_status_last_terminated_timestamp", labels, replayMiddle, replayEnd, constant(float64(replayMiddle.Unix())))
+		fixture.add("kube_pod_container_status_last_terminated_exitcode", labels, replayMiddle, replayEnd, constant(code))
+		fixture.add("kube_pod_container_status_last_terminated_reason", map[string]string{"namespace": replayNamespace, "pod": pod.name, "uid": pod.uid, "container": "app", "reason": reason}, replayMiddle, replayEnd, constant(1))
+	}
+
+	// The same running population can have independent CFS scrape failures.
+	// Keep KSM, CPU and memory intact so no other signal hides them.
+	fixture.replicaSet("cfs", "cfs-aaaa1", replayCreated, replayOrigin, replayEnd)
+	fixture.desired("Deployment", "deployment", "cfs", replayOrigin, replayEnd, constant(9))
+	cfsPods := steadyPods("cfs", "aaaa1", 9, replayOrigin, replayEnd, 150)
+	cfsPods[6].throttled = 0.25
+	all(cfsPods)
+	for _, metric := range []string{"container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_periods_total"} {
+		numerator := metric == "container_cpu_cfs_throttled_periods_total"
+		for _, series := range fixture.series[metric] {
+			switch series.labels["pod"] {
+			case cfsPods[1].name:
+				if numerator {
+					clear(series.samples)
+				}
+			case cfsPods[2].name:
+				if !numerator {
+					clear(series.samples)
+				}
+			case cfsPods[3].name:
+				// No CFS measurements at all in the second half.
+				for at := range series.samples {
+					if at > replayMiddle.Unix() {
+						delete(series.samples, at)
+					}
+				}
+			case cfsPods[4].name:
+				// Equal sample counts but a different container instance.
+				series.labels = map[string]string{"namespace": replayNamespace, "pod": cfsPods[4].name, "container": "app", "id": "current"}
+				if numerator {
+					series.labels["id"] = "previous"
+				}
+			case cfsPods[5].name:
+				// Never overwrite a conflicting exported UID with the KSM UID.
+				series.labels = map[string]string{"namespace": replayNamespace, "pod": cfsPods[5].name, "container": "app", "uid": "previous"}
+			case cfsPods[6].name:
+				// Paired counter reset. Prometheus rate must keep the 1:4 ratio.
+				base := series.samples[replayMiddle.Unix()]
+				for at := range series.samples {
+					if at >= replayMiddle.Unix() {
+						series.samples[at] -= base
+					}
+				}
+			case cfsPods[7].name:
+				for at := range series.samples {
+					series.samples[at] = 0
+				}
+			case cfsPods[8].name:
+				// One severe burst falls below both the P95 and mean gates.
+				if numerator {
+					for at := range series.samples {
+						series.samples[at] = 600 * math.Min(4, math.Max(0, float64(at-replayMiddle.Unix())/60-1))
+					}
+				}
+			}
+		}
+	}
+
+	// Keep ownership, CPU and memory healthy while degrading a single event
+	// family for each pod. Two of the faults lie between evaluation steps.
+	fixture.replicaSet("eventgaps", "eventgaps-aaaa1", replayCreated, replayOrigin, replayEnd)
+	fixture.desired("Deployment", "deployment", "eventgaps", replayOrigin, replayEnd, constant(4))
+	eventPods := steadyPods("eventgaps", "aaaa1", 4, replayOrigin, replayEnd, 150)
+	eventPods[2].throttled = 0.3
+	eventPods[3].oom, eventPods[3].oomAt = true, replayMiddle
+	all(eventPods)
+	for _, series := range fixture.series["kube_pod_container_status_restarts_total"] {
+		switch series.labels["uid"] {
+		case eventPods[0].uid:
+			series.samples = map[int64]float64{replayMiddle.Unix(): 0}
+		case eventPods[1].uid:
+			series.samples[replayMiddle.Add(time.Minute).Unix()] = 4 // Drops to zero on the next scrape.
+		}
+	}
+	for _, series := range fixture.series["container_cpu_cfs_throttled_periods_total"] {
+		if series.labels["pod"] == eventPods[2].name {
+			delete(series.samples, replayMiddle.Add(time.Minute).Unix())
+		}
+	}
 
 	// rollout: revision one runs until the middle, revision two afterwards.
 	// The first revision used 900m and one of its pods was OOM-killed; both
@@ -486,6 +619,90 @@ func replayAttribution(t *testing.T, source *Source, namespace string) {
 		coverage := result.ReplicaCoverage
 		if !coverage.Complete || coverage.DiscoveredReplicas != 3 || coverage.CPUReplicaCoverage < 0.99 || math.Abs(maxValue(result.CPU)-200) > 1 {
 			t.Fatalf("coverage=%+v cpuMax=%v", coverage, maxValue(result.CPU))
+		}
+	})
+	t.Run("explicit stale UID cannot supply a missing busy replica", func(t *testing.T) {
+		identity := replayIdentity(replayCreated, 2, livePod("staleuid-aaaa1-p0000", "staleuid-aaaa1-0", replayOrigin), livePod("staleuid-aaaa1-p0001", "staleuid-aaaa1-1", replayOrigin))
+		result := history(t, "Deployment", "staleuid", identity)
+		if c := result.ReplicaCoverage; c.Complete || c.MissingReplicas != 1 || math.Abs(maxValue(result.CPU)-100) > 0.001 || maxValue(result.Memory) >= 3<<30 {
+			t.Errorf("stale UID contaminated history: complete=%v missing=%d cpu=%v memory=%v", c.Complete, c.MissingReplicas, maxValue(result.CPU), maxValue(result.Memory))
+		}
+		events, err := source.EventsForIdentity(ctx, replaySubject("Deployment", "staleuid"), identity, replayWindow)
+		if err != nil || events.CPUPressureAvailable || events.CPUPressureRatio != 0 || events.ThrottlingAvailable || !events.Replicas[0].ThrottlingAvailable {
+			t.Errorf("stale UID supplied events: events=%+v err=%v", events, err)
+		}
+	})
+	t.Run("ambiguous exits and repeated restarts cannot establish zero OOMs", func(t *testing.T) {
+		var pods []PodIdentity
+		for _, pod := range steadyPods("exit", "aaaa1", 4, replayOrigin, replayEnd, 150) {
+			pods = append(pods, livePod(pod.name, pod.uid, pod.from))
+		}
+		events, err := source.EventsForIdentity(ctx, replaySubject("Deployment", "exit"), replayIdentity(replayCreated, 4, pods...), replayWindow)
+		if err != nil || len(events.Replicas) != 4 || !events.Available || events.OOMKills != 0 || events.Restarts != 4 {
+			t.Fatalf("ambiguous termination: %+v err=%v", events, err)
+		}
+		if events.OOMAvailable {
+			t.Error("uncertain exits classified as zero OOMs")
+		}
+		for i, want := range []bool{false, true, false, false} {
+			if replica := events.Replicas[i]; replica.OOMAvailable != want {
+				t.Errorf("exit #%d: OOM availability %v, want %v", i, replica.OOMAvailable, want)
+			}
+		}
+	})
+	t.Run("CFS observations require paired counters and complete windows", func(t *testing.T) {
+		legacy, err := source.Events(ctx, replaySubject("Deployment", "cfs"), replayWindow)
+		if err != nil || legacy.ThrottlingAvailable {
+			t.Errorf("legacy query pooled unrelated CFS counters: %+v err=%v", legacy, err)
+		}
+		var pods []PodIdentity
+		for _, pod := range steadyPods("cfs", "aaaa1", 9, replayOrigin, replayEnd, 150) {
+			pods = append(pods, livePod(pod.name, pod.uid, pod.from))
+		}
+		events, err := source.EventsForIdentity(ctx, replaySubject("Deployment", "cfs"), replayIdentity(replayCreated, 9, pods...), replayWindow)
+		if err != nil || events.ThrottlingAvailable || len(events.Replicas) != 9 {
+			t.Fatalf("CFS result=%+v err=%v", events, err)
+		}
+		for i, want := range []bool{true, false, false, false, false, false, true, false, true} {
+			if got := events.Replicas[i]; got.ThrottlingAvailable != want {
+				t.Errorf("replica %d available=%v, want %v: %+v", i, got.ThrottlingAvailable, want, got)
+			}
+		}
+		if got := events.Replicas[6].ThrottlingRatio; math.Abs(got-0.25) > 0.001 {
+			t.Errorf("paired counter reset changed throttling to %v", got)
+		}
+		burst := events.Replicas[8]
+		if burst.ThrottlingPeakRatio != 0 || burst.ThrottlingRatio >= 0.05 {
+			t.Fatalf("invalid isolated burst fixture: %+v", burst)
+		}
+		// Four throttled minutes (4*600 periods) in the five-minute step
+		// with 5*600 total periods yield a measured maximum of 80%.
+		for _, signal := range []any{burst, events} {
+			raw, err := json.Marshal(signal)
+			var view struct {
+				Max float64 `json:"throttlingMaxRatio"`
+			}
+			if err != nil || json.Unmarshal(raw, &view) != nil || math.Abs(view.Max-0.8) > 0.001 {
+				t.Errorf("maximum interval missing: %+v", view)
+			}
+		}
+	})
+	t.Run("partial event scrapes never become healthy zeros", func(t *testing.T) {
+		var pods []PodIdentity
+		for _, pod := range steadyPods("eventgaps", "aaaa1", 4, replayOrigin, replayEnd, 150) {
+			pods = append(pods, livePod(pod.name, pod.uid, pod.from))
+		}
+		identity := replayIdentity(replayCreated, 4, pods...)
+		identity.LivePodsOnly = true
+		events, err := source.EventsForIdentity(ctx, replaySubject("Deployment", "eventgaps"), identity, replayWindow)
+		if err != nil || events.Available || events.OOMAvailable || events.ThrottlingAvailable || len(events.Replicas) != 4 {
+			t.Fatalf("events=%+v err=%v", events, err)
+		}
+		isolated, reset, gap, healthy := events.Replicas[0], events.Replicas[1], events.Replicas[2], events.Replicas[3]
+		if isolated.RestartsAvailable || isolated.OOMAvailable || reset.RestartsAvailable || reset.Restarts != 0 ||
+			!gap.RestartsAvailable || gap.ThrottlingAvailable || math.Abs(gap.ThrottlingRatio-0.3) > 0.01 ||
+			!healthy.RestartsAvailable || !healthy.OOMAvailable || !healthy.ThrottlingAvailable || events.OOMKills != 1 || events.Restarts != 1 {
+			t.Fatalf("partial signals=%+v", events)
 		}
 	})
 	t.Run("rollout keeps replaced revision usage and OOM", func(t *testing.T) {

@@ -20,6 +20,7 @@ const assessment: Assessment = {
   current: { cpuRequest: '1', cpuLimit: '2', memoryRequest: '1Gi', memoryLimit: '2Gi' },
   recommended: { cpuRequest: '800m', cpuLimit: '1600m', memoryRequest: '820Mi', memoryLimit: '1640Mi' },
   safetyMargins: { cpu: { base: 0.3, variability: 0.05, burst: 0.1, uncertainty: 0, criticality: 0, total: 0.45 }, memory: { base: 0.25, variability: 0, burst: 0, uncertainty: 0, criticality: 0, total: 0.25 } },
+  cpuConstraint: { status: 'constrained', signals: ['quota_throttling'], throttlingAvailable: true, throttlingRatio: 0.12, throttlingPeakRatio: 0.3, throttlingMaxRatio: 0.9, pressureAvailable: false, pressureRatio: 0, pressurePeakRatio: 0, limitSaturationKnown: false, limitPinned: false },
   validation: [{ window: 'last 1.8d', samples: 500, cpuOverRequest: 0, memoryOverRequest: 0, memoryOverLimit: 0, passed: true }],
   outOfSample: { performed: true, trainSamples: 1400, testSamples: 600, cpuOverRequest: 0.01, memoryOverRequest: 0, memoryOverLimit: 0, passed: true, detail: 'sized from the first 1400 samples, the recommendation held on the 600 later samples' },
   qos: { current: 'Burstable', recommended: 'Burstable', protected: false },
@@ -142,8 +143,18 @@ describe('AssessmentPanel', () => {
     expect(screen.getByText(/HPA: average utilization/)).toBeInTheDocument()
     expect(screen.getByText(/held on the 600 later samples/)).toBeInTheDocument()
     expect(screen.getByText(/Sustained memory growth detected/)).toBeInTheDocument()
+    expect(screen.getByText('CPU constraint signals observed')).toBeInTheDocument()
+    expect(screen.getByText('Quota throttling 12% mean · 30% P95 · 90% maximum')).toBeInTheDocument()
+    expect(screen.getByText('CPU wait pressure unavailable')).toBeInTheDocument()
     expect(screen.getByText(/Linear estimate: about 60.0 days to the configured limit/)).toBeInTheDocument()
     expect(screen.getByText(/cannot confirm one/)).toBeInTheDocument()
     expect(screen.getByText('Memory PSI 3.0% peak reclaim stall')).toBeInTheDocument()
+  })
+
+  it('keeps older stored assessments usable when CPU constraint evidence is absent', () => {
+    const legacyAssessment: Assessment = { ...assessment, cpuConstraint: undefined }
+    render(<AssessmentPanel assessment={legacyAssessment} />)
+    expect(screen.getByText('CPU constraint status unknown')).toBeInTheDocument()
+    expect(screen.getByText('Quota throttling unavailable')).toBeInTheDocument()
   })
 })

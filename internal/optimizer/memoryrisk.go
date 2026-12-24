@@ -42,6 +42,18 @@ type MemoryRisk struct {
 	Limitations             []string `json:"limitations"`
 }
 
+// continuingMemoryGrowth requires the most recent quarter of the history
+// to support a positive slope, too. A startup ramp or a single level shift
+// can have a high full-window R² long after the working set has stabilized.
+func continuingMemoryGrowth(input Input, trend TrendSummary) bool {
+	if !trend.Significant || trend.SlopePerDay <= 0 {
+		return false
+	}
+	recent := input.MemorySamplesBytes[len(input.MemorySamplesBytes)*3/4:]
+	slope, se := linearSlopeAndErrorPerDay(recent, input.SampleIntervalSeconds)
+	return se >= 0 && slope-linearSlopeZ95*se > 0
+}
+
 // assessMemoryRisk labels sustained growth as suspicious and estimates a
 // linear limit crossing only when the same temporal/data-quality gates used
 // for reductions pass. Confidence describes trend evidence, not leak certainty.
@@ -51,7 +63,7 @@ func assessMemoryRisk(input Input, trend TrendSummary, dataSufficient bool) Memo
 		GrowthConfidence:      "low",
 		GrowthSeverity:        "unknown",
 		OOMKills:              input.ObservedOOMKills,
-		OOMHistoryAvailable:   input.ObservedOOMAvailable || input.ObservedOOMKills > 0,
+		OOMHistoryAvailable:   input.ObservedOOMAvailable || input.ReplicaCoverage == nil && input.ObservedOOMKills > 0,
 		LimitStatus:           "insufficient_data",
 		LimitConfidence:       "low",
 		LimitSeverity:         "unknown",
@@ -74,21 +86,22 @@ func assessMemoryRisk(input Input, trend TrendSummary, dataSufficient bool) Memo
 	}
 	risk.LimitBytes = input.MemoryLimitBytes
 	risk.HeadroomBytes = math.Max(0, float64(input.MemoryLimitBytes)-risk.CurrentBytes)
-	risk.MemoryPressureAvailable = input.ObservedMemoryPressureAvailable || input.ObservedMemoryPressurePeakRatio > 0
+	risk.MemoryPressureAvailable = input.memoryPressureAvailable()
 	risk.MemoryPressurePeakRatio = input.ObservedMemoryPressurePeakRatio
 	risk.GrowthBytesPerDay = trend.SlopePerDay
 	risk.GrowthPercentPerDay = trend.GrowthPerDayPercent
 	risk.TrendRSquared = trend.RSquared
 
 	usable := dataSufficient && input.SampleIntervalSeconds > 0 && len(input.MemorySamplesBytes) >= DefaultPolicy().MinimumSamples
+	continuing := usable && continuingMemoryGrowth(input, trend)
 	if !usable {
 		risk.ContradictoryEvidence = append(risk.ContradictoryEvidence, "history or metric coverage does not meet the optimizer data-quality gate")
-	} else if trend.Significant && trend.SlopePerDay > 0 {
+	} else if continuing {
 		risk.GrowthClassification = "suspicious_growth"
 		risk.GrowthSeverity = "warning"
 		risk.GrowthConfidence = "medium"
 		risk.SupportingEvidence = append(risk.SupportingEvidence,
-			"working-set samples show a sustained positive linear trend",
+			"working-set samples show a sustained positive linear trend, including the most recent quarter",
 			"trend explains a material share of the observed variance (R² threshold passed)")
 		if risk.ObservationSeconds >= int64((7*24*time.Hour)/time.Second) && trend.RSquared >= 0.8 {
 			risk.GrowthConfidence = "high"
@@ -96,7 +109,11 @@ func assessMemoryRisk(input Input, trend TrendSummary, dataSufficient bool) Memo
 	} else {
 		risk.GrowthClassification = "stable_or_unconfirmed"
 		risk.GrowthSeverity = "info"
-		risk.SupportingEvidence = append(risk.SupportingEvidence, "no significant positive working-set trend passed the configured duration, growth, and fit thresholds")
+		if trend.Significant && trend.SlopePerDay > 0 {
+			risk.ContradictoryEvidence = append(risk.ContradictoryEvidence, "The most recent quarter does not confirm continued growth. Earlier warm-up, cache growth, or a change in workload could explain the full-window slope.")
+		} else {
+			risk.SupportingEvidence = append(risk.SupportingEvidence, "no significant positive working-set trend passed the configured duration, growth, and fit thresholds")
+		}
 	}
 	if input.ObservedContainerRestarts > 0 {
 		risk.ContradictoryEvidence = append(risk.ContradictoryEvidence, "container restarts occurred in the observation window; growth across restart boundaries may not represent one continuous process")
@@ -144,6 +161,9 @@ func assessMemoryRisk(input Input, trend TrendSummary, dataSufficient bool) Memo
 		return risk
 	case input.ObservedContainerRestarts > 0 || input.RecentRollout:
 		risk.LimitStatus = "history_discontinuous"
+		return risk
+	case !continuing:
+		risk.LimitStatus = "growth_uncertainty_too_high"
 		return risk
 	}
 

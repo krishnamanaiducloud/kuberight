@@ -53,6 +53,7 @@
         "enabled": { "type": "boolean" },
         "existingSecret": { "$ref": "#/definitions/optionalName" },
         "key": { "$ref": "#/definitions/requiredName" },
+        "caSecret": { "$ref": "#/definitions/optionalName" },
         "migrate": { "type": "boolean" },
         "migrationJob": {
           "type": "object",

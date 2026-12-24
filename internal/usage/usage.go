@@ -151,22 +151,23 @@ type History struct {
 	Notes []string `json:"notes,omitempty"`
 }
 
-// Events counts restarts and OOM kills over a window. Available is false
-// when kube-state-metrics series are absent; counts are then unknown, not
-// zero.
+// Events counts restarts and OOM kills over a window. Attributed counts
+// require measured counters for every pod UID. When coverage is incomplete,
+// observed positives are lower bounds and zero is unknown.
 type Events struct {
 	Available bool  `json:"available"`
 	Restarts  int64 `json:"restarts"`
 	OOMKills  int64 `json:"oomKills"`
-	// OOMAvailable is false when restart evidence exists but the timestamped
-	// termination reason needed to classify those restarts is missing.
+	// OOMAvailable is false when restarts cannot be ruled out or classified.
 	OOMAvailable bool `json:"oomAvailable"`
-	// ThrottlingAvailable is false when the container has no CPU limit (no
-	// CFS quota) or cAdvisor throttling series are absent.
+	// ThrottlingAvailable is false if CFS periods are absent or the
+	// attributed numerator, denominator and peak have incomplete coverage.
 	ThrottlingAvailable bool    `json:"throttlingAvailable"`
 	ThrottlingRatio     float64 `json:"throttlingRatio"`
 	// ThrottlingPeakRatio is the P95 of per-interval throttling over the window.
-	ThrottlingPeakRatio     float64 `json:"throttlingPeakRatio"`
+	ThrottlingPeakRatio float64 `json:"throttlingPeakRatio"`
+	// ThrottlingMaxRatio is the highest measured interval on any replica.
+	ThrottlingMaxRatio      float64 `json:"throttlingMaxRatio,omitempty"`
 	CPUPressureAvailable    bool    `json:"cpuPressureAvailable"`
 	MemoryPressureAvailable bool    `json:"memoryPressureAvailable"`
 	// PressureAvailable is true when the kubelet exports pressure stall
@@ -223,9 +224,18 @@ func MemoryExpression(subject Subject, step time.Duration) string {
 // ThrottlingExpression returns the share of CFS scheduling periods in which
 // the workload's containers were throttled over the lookback.
 func ThrottlingExpression(subject Subject, lookback time.Duration) string {
-	selector := subject.selector()
-	window := promDuration(lookback)
-	return "sum(increase(container_cpu_cfs_throttled_periods_total{" + selector + "}[" + window + "])) / sum(increase(container_cpu_cfs_periods_total{" + selector + "}[" + window + "]))"
+	return pairedThrottlingExpression(subject, "increase", promDuration(lookback))
+}
+
+// The non-attributed API can only validate the time series it can see.
+// Reject unmatched counter series before pooling instances, so a replica
+// with only a denominator cannot silently dilute the ratio.
+func pairedThrottlingExpression(subject Subject, operation, window string) string {
+	selector := "{" + subject.selector() + "}[" + window + "]"
+	n := operation + "(container_cpu_cfs_throttled_periods_total" + selector + ")"
+	d := operation + "(container_cpu_cfs_periods_total" + selector + ")"
+	unpaired := "count(" + n + " unless " + d + ") or count(" + d + " unless " + n + ")"
+	return "(sum(" + n + ") / sum(" + d + ")) unless (" + unpaired + ")"
 }
 
 // RecommendationQueryFingerprint identifies the exact PromQL definitions and
@@ -245,6 +255,7 @@ func RecommendationQueryFingerprint(subject Subject, window Window) string {
 		TerminatedExpression(subject, window),
 		ThrottlingExpression(subject, window.Duration),
 		ThrottlingPeakExpression(subject, window.Duration, window.Step),
+		throttlingMaxExpression(subject, window.Duration, window.Step),
 		strconv.FormatInt(start.Unix(), 10),
 		strconv.FormatInt(end.Unix(), 10),
 		strconv.FormatInt(int64(window.Step), 10),
@@ -267,14 +278,15 @@ func OOMExpression(subject Subject, window Window) string {
 	return recentTerminationExpression(reason, terminated, labels, start, end)
 }
 
-// TerminatedExpression provides window-bounded evidence for any last
-// termination reason. It lets callers distinguish a measured non-OOM
-// termination from unavailable OOM evidence when a restart occurred.
+// TerminatedExpression counts successful exits in the observation window.
+// Error and unknown exits cannot establish the absence of an OOM.
 func TerminatedExpression(subject Subject, window Window) string {
 	start, end := eventWindow(window)
 	selector := subject.selector()
-	labels := "namespace, pod, container"
-	reason := "max by (" + labels + ") (kube_pod_container_status_last_terminated_reason{" + selector + "})"
+	labels := "namespace, pod, container, uid"
+	completed := "max by (" + labels + ") (kube_pod_container_status_last_terminated_reason{" + selector + `,reason="Completed"})`
+	exitCode := "max by (" + labels + ") (kube_pod_container_status_last_terminated_exitcode{" + selector + "})"
+	reason := "(" + completed + " and (" + exitCode + " == 0))"
 	terminated := "max by (" + labels + ") (kube_pod_container_status_last_terminated_timestamp{" + selector + "})"
 	return recentTerminationExpression(reason, terminated, labels, start, end)
 }
@@ -387,7 +399,7 @@ func (source *Source) Events(ctx context.Context, subject Subject, window Window
 		return Events{}, fmt.Errorf("restart query: %w", err)
 	}
 	terminationWindow := Window{Duration: window.Duration, End: end}
-	_, terminatedFound, err := source.instant(ctx, TerminatedExpression(subject, terminationWindow), end)
+	terminated, terminatedFound, err := source.instant(ctx, TerminatedExpression(subject, terminationWindow), end)
 	if err != nil {
 		return Events{}, fmt.Errorf("termination query: %w", err)
 	}
@@ -399,8 +411,8 @@ func (source *Source) Events(ctx context.Context, subject Subject, window Window
 	if restartsFound {
 		events.Restarts = int64(math.Round(math.Max(restarts, 0)))
 	}
-	events.OOMAvailable = restartsFound && (events.Restarts == 0 || terminatedFound)
-	if oomFound {
+	events.OOMAvailable = restartsFound && (events.Restarts == 0 || (events.Restarts == 1 && terminatedFound && terminated > 0))
+	if oomFound && oom > 0 {
 		events.OOMKills = int64(math.Round(math.Max(oom, 0)))
 		events.OOMAvailable = true
 	}
@@ -422,6 +434,14 @@ func (source *Source) Events(ctx context.Context, subject Subject, window Window
 		if peakFound {
 			events.ThrottlingPeakRatio = math.Min(math.Max(peak, 0), 1)
 		}
+		highest, highestFound, highestErr := source.instant(ctx, throttlingMaxExpression(subject, window.Duration, window.Step), end)
+		if highestErr != nil {
+			return Events{}, fmt.Errorf("maximum throttling query: %w", highestErr)
+		}
+		if highestFound {
+			events.ThrottlingMaxRatio = math.Min(math.Max(highest, 0), 1)
+		}
+		events.ThrottlingAvailable = peakFound && highestFound
 	}
 	return events, nil
 }

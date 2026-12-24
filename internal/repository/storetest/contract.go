@@ -662,6 +662,12 @@ func Run(t *testing.T, newStore func(*testing.T) repository.Store) {
 		if err != nil || len(last.Items) != 1 || last.Items[0].Action != "create" {
 			t.Fatalf("unexpected last page: %#v err=%v", last, err)
 		}
+		for filter, want := range map[string]int{" AlIcE ": 3, "req-create": 1, "SHOP": 3, "%": 0, "req_": 0, "approve": 1} {
+			filtered, err := store.SearchAuditEvents(ctx, 1, 1, filter)
+			if err != nil || filtered.Total != want || len(filtered.Items) != min(1, want) {
+				t.Fatalf("filter %q: got %#v err=%v, want total=%d", filter, filtered, err, want)
+			}
+		}
 	})
 
 	t.Run("transaction commits", func(t *testing.T) {

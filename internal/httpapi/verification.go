@@ -346,27 +346,50 @@ func incompleteVerificationEvidence(history usage.History, events usage.Events, 
 			reasons = append(reasons, "CPU and memory do not cover every desired replica")
 		}
 	}
-	if !events.Available {
-		reasons = append(reasons, "restart and OOM evidence is unavailable")
-	}
-	if record.CPULimitMilli > 0 && !events.ThrottlingAvailable {
-		reasons = append(reasons, "CPU throttling evidence is unavailable for the limited container")
-	}
+	return sortedUnique(append(reasons, incompleteEventEvidence(events, identity, record.CPULimitMilli > 0)...))
+}
+
+// A row may come from inventory alone. Require measured signals on each
+// distinct UID before either verification pass can declare a verdict.
+func incompleteEventEvidence(events usage.Events, identity usage.WorkloadIdentity, limited bool) []string {
 	expected := make(map[string]string, len(identity.Pods))
 	for _, pod := range identity.Pods {
 		expected[pod.Name] = pod.UID
 	}
-	if len(events.Replicas) != len(expected) {
-		reasons = append(reasons, "event evidence does not cover every exact pod UID")
-	} else {
-		for _, replica := range events.Replicas {
-			if expected[replica.Pod] != replica.UID {
-				reasons = append(reasons, "event evidence contains a pod outside the exact workload identity")
-				break
-			}
+	if len(expected) == 0 || len(events.Replicas) != len(expected) || len(expected) != len(identity.Pods) {
+		return []string{"event evidence does not cover every exact pod UID"}
+	}
+	restarts, oom, throttling := events.Available, events.OOMAvailable, events.ThrottlingAvailable
+	for _, replica := range events.Replicas {
+		if uid, found := expected[replica.Pod]; !found || uid == "" || uid != replica.UID {
+			return []string{"event evidence contains a duplicate pod or a pod outside the exact workload identity"}
+		}
+		delete(expected, replica.Pod)
+		restarts = restarts && replica.RestartsAvailable
+		oom = oom && replica.OOMAvailable
+		throttling = throttling && replica.ThrottlingAvailable
+	}
+	var reasons []string
+	if !restarts || !oom {
+		reasons = append(reasons, "could not read restart and OOM evidence for every exact pod UID")
+	}
+	if limited && !throttling {
+		reasons = append(reasons, "CPU throttling evidence is incomplete for the limited container")
+	}
+	// Missing telemetry prevents a complete verdict but cannot erase harm
+	// that was directly observed on an exact target UID.
+	if len(reasons) > 0 {
+		if events.OOMKills > 0 {
+			reasons = append(reasons, fmt.Sprintf("at least %d OOM kill(s) observed despite incomplete evidence", events.OOMKills))
+		}
+		if events.Restarts > 0 {
+			reasons = append(reasons, fmt.Sprintf("at least %d restart(s) observed despite incomplete evidence", events.Restarts))
+		}
+		if worst := max(events.ThrottlingRatio, events.ThrottlingPeakRatio, events.ThrottlingMaxRatio); worst > 0 {
+			reasons = append(reasons, fmt.Sprintf("observed CPU throttling reached %s despite incomplete evidence", percentText(worst)))
 		}
 	}
-	return sortedUnique(reasons)
+	return reasons
 }
 
 func sortedUnique(values []string) []string {
@@ -466,22 +489,12 @@ func (server *apiServer) earlyCheck(ctx context.Context, run *repository.Verific
 	subject := usage.Subject{Namespace: record.Namespace, Kind: record.Kind, Workload: record.Workload, Container: record.Container}
 	window := usage.Window{Duration: postChange, Step: min(server.config.RecommendationStep, 30*time.Second), End: now}
 	events, err := source.EventsForIdentity(ctx, subject, identity, window)
-	if err != nil || !events.Available {
+	if err != nil {
 		run.Reasons = append(run.Reasons, "the early check could not read restart and OOM evidence")
 		return
 	}
-	expected := make(map[string]string, len(identity.Pods))
-	for _, pod := range identity.Pods {
-		expected[pod.Name] = pod.UID
-	}
-	// A verdict needs events for exactly the live pods: none missing, none
-	// from outside the workload identity.
-	complete := len(events.Replicas) == len(expected)
-	for _, replica := range events.Replicas {
-		complete = complete && expected[replica.Pod] == replica.UID
-	}
-	if !complete {
-		run.Reasons = append(run.Reasons, "the early check found event evidence that does not match the exact live pods")
+	if reasons := incompleteEventEvidence(events, identity, record.CPULimitMilli > 0); len(reasons) > 0 {
+		run.Reasons = append(run.Reasons, reasons...)
 		return
 	}
 	run.Checks = earlyChecks(record, events)
@@ -516,8 +529,8 @@ func earlyChecks(record repository.RecommendationRecord, events usage.Events) []
 		})
 	}
 	rising("CPU throttling", record.CPUThrottlingRatio, events.ThrottlingRatio, events.ThrottlingAvailable)
-	rising("CPU pressure", record.CPUPressureRatio, events.CPUPressureRatio, events.PressureAvailable)
-	rising("Memory pressure peak", record.MemoryPressurePeakRatio, events.MemoryPressurePeakRatio, events.PressureAvailable)
+	rising("CPU pressure", record.CPUPressureRatio, events.CPUPressureRatio, events.CPUPressureAvailable || events.CPUPressureRatio > 0)
+	rising("Memory pressure peak", record.MemoryPressurePeakRatio, events.MemoryPressurePeakRatio, events.MemoryPressureAvailable || events.MemoryPressurePeakRatio > 0)
 	return checks
 }
 
