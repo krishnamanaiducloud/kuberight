@@ -101,3 +101,55 @@ func TestForecastInsufficientHistoryStillReportsBudget(t *testing.T) {
 		t.Fatal(ev)
 	}
 }
+
+func TestForecastNewUIDBeforeFirstDailyBucket(t *testing.T) {
+	end := fixedNow.Truncate(24 * time.Hour)
+	for _, tc := range []struct {
+		resource string
+		horizon  int
+		created  time.Time
+	}{
+		{"cpu", 30, fixedNow.Add(-time.Hour)},
+		{"memory", 90, end},
+	} {
+		t.Run(tc.resource, func(t *testing.T) {
+			spec := checkoutSpec()
+			spec.MetricIdentity = &usage.WorkloadIdentity{UID: "uid-new", CreatedAt: tc.created, ExpectedReplicas: 1}
+			forecaster := &fakeForecaster{}
+			// Use the real planner. No Prometheus query can be made for this UID yet.
+			api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: spec}, Usage: usage.NewSource(nil), Forecaster: forecaster})
+			payload := fmt.Sprintf(`{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","resource":"%s","step":"24h","horizon":%d}`, tc.resource, tc.horizon)
+			res, body := api.do(t, http.MethodPost, "/api/v1/forecasts", "alice", payload)
+			if res.Code != http.StatusUnprocessableEntity || body["error"].(map[string]any)["code"] != "insufficient_history" || forecaster.request.Horizon != 0 {
+				t.Fatalf("status=%d body=%v forecast=%+v", res.Code, body, forecaster.request)
+			}
+			ev, ok := body["evidence"].(map[string]any)
+			if !ok || ev["horizonSteps"] != float64(tc.horizon) || ev["stepSeconds"] != 86400.0 || ev["windowEnd"] != end.Format(time.RFC3339) ||
+				ev["expectedPoints"] != float64(2*tc.horizon+1) || ev["missingSlots"] != ev["expectedPoints"] || ev["observedPoints"] != 0.0 || ev["contiguousPoints"] != 0.0 {
+				t.Fatalf("expected an empty daily history budget, got %v", ev)
+			}
+		})
+	}
+}
+
+func TestForecastNewUIDPreservesAttributionFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		identity usage.WorkloadIdentity
+	}{
+		{"missing UID", usage.WorkloadIdentity{CreatedAt: fixedNow}},
+		{"unresolved ownership", usage.WorkloadIdentity{UID: "uid-new", CreatedAt: fixedNow, ResolutionIssues: []string{"unknown owner"}}},
+		{"future creation", usage.WorkloadIdentity{UID: "uid-new", CreatedAt: fixedNow.Add(time.Second)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := checkoutSpec()
+			spec.MetricIdentity = &tc.identity
+			forecaster := &fakeForecaster{}
+			api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: spec}, Usage: usage.NewSource(nil), Forecaster: forecaster})
+			res, body := api.do(t, http.MethodPost, "/api/v1/forecasts", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","resource":"cpu","step":"24h","horizon":30}`)
+			if res.Code != http.StatusUnprocessableEntity || body["error"].(map[string]any)["code"] != "metric_attribution_incomplete" || body["evidence"] != nil || forecaster.request.Horizon != 0 {
+				t.Fatalf("status=%d body=%v forecast=%+v", res.Code, body, forecaster.request)
+			}
+		})
+	}
+}

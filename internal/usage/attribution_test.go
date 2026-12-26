@@ -136,9 +136,11 @@ func TestAttributedIdentityFailsClosed(t *testing.T) {
 
 func TestPlanRejectsWindowsBeforeTheWorkloadExisted(t *testing.T) {
 	identity := attributedIdentity()
-	_, err := newAttributionPlan(subject, identity, Window{Duration: time.Hour, Step: time.Minute, End: identity.CreatedAt.Add(-time.Second)})
-	if !errors.Is(err, ErrAttributionIncomplete) {
-		t.Fatalf("window before creation: %v", err)
+	for _, end := range []time.Time{identity.CreatedAt.Add(-time.Second), identity.CreatedAt} {
+		_, err := newAttributionPlan(subject, identity, Window{Duration: time.Hour, Step: time.Minute, End: end})
+		if !errors.Is(err, ErrAttributionIncomplete) || !errors.Is(err, ErrWindowBeforeCreation) {
+			t.Fatalf("window ending at %s: %v", end, err)
+		}
 	}
 	plan, err := newAttributionPlan(subject, identity, Window{Duration: time.Hour, Step: 5 * time.Minute, End: identity.CreatedAt.Add(22 * time.Minute)})
 	if err != nil {

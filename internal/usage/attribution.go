@@ -63,6 +63,10 @@ var (
 	// to the current workload UID. Callers must not fall back to pod-name
 	// inference because a recreated same-name workload could then be mixed in.
 	ErrAttributionIncomplete = errors.New("workload metric attribution is incomplete")
+	// ErrWindowBeforeCreation means the validated UID did not exist before
+	// the window ended. It remains an attribution failure for historical
+	// queries, which must never substitute an earlier same-name workload.
+	ErrWindowBeforeCreation = fmt.Errorf("%w: observation window ends at or before the current workload was created", ErrAttributionIncomplete)
 	// ErrInsufficientHistory means the workload is too young for one
 	// observation step; it is not an attribution or metrics failure.
 	ErrInsufficientHistory = errors.New("insufficient usage history")
@@ -548,7 +552,7 @@ func newAttributionPlan(subject Subject, identity WorkloadIdentity, window Windo
 	end := window.End.UTC().Truncate(time.Second)
 	plan := attributionPlan{attributionQueries: queries, subject: subject, identity: identity, start: end.Add(-window.Duration), end: end, step: window.Step}
 	if !end.After(identity.CreatedAt) {
-		return attributionPlan{}, fmt.Errorf("%w: observation window ends before the current workload was created", ErrAttributionIncomplete)
+		return attributionPlan{}, ErrWindowBeforeCreation
 	}
 	plan.effectiveStart = plan.start
 	if identity.CreatedAt.After(plan.start) {

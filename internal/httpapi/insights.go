@@ -211,7 +211,8 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 		spec = &resolved
 	}
 	// Anchor buckets to UTC boundaries, independent of HTTP request timing.
-	queryWindow := usage.Window{Duration: window, Step: step, End: server.now().UTC().Truncate(step)}
+	now := server.now().UTC()
+	queryWindow := usage.Window{Duration: window, Step: step, End: now.Truncate(step)}
 	attribution := "pod-name"
 	var history usage.History
 	if spec != nil && spec.MetricIdentity != nil {
@@ -221,7 +222,13 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		attribution = "workload-uid"
-		history, err = exact.HistoryForIdentity(r.Context(), subject, spec.MetricIdentity.ForContainer(subject.Container), queryWindow)
+		identity := spec.MetricIdentity.ForContainer(subject.Container)
+		history, err = exact.HistoryForIdentity(r.Context(), subject, identity, queryWindow)
+		// A validated UID created since the last UTC boundary has no completed
+		// bucket yet. Report its empty history budget without querying by name.
+		if errors.Is(err, usage.ErrWindowBeforeCreation) && !identity.CreatedAt.Before(queryWindow.End) && !identity.CreatedAt.After(now) {
+			history, err = usage.History{}, nil
+		}
 	} else {
 		history, err = server.usage.History(r.Context(), subject, queryWindow)
 	}
