@@ -5,6 +5,7 @@ package forecast
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -15,6 +16,9 @@ var (
 	// ErrRejected means the request cannot be forecast as given, for
 	// example because the history is too short.
 	ErrRejected = errors.New("the forecast request was rejected")
+	// ErrInsufficientHistory is a rejection that more usable samples can
+	// resolve. Callers can distinguish it without matching error messages.
+	ErrInsufficientHistory = fmt.Errorf("%w: insufficient history", ErrRejected)
 	// ErrUnavailable is for forecasters that depend on something that can
 	// fail; the built-in engine never returns it.
 	ErrUnavailable = errors.New("forecasting is unavailable")

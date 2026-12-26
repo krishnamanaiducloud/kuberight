@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kuberight/kuberight/internal/forecast"
 	"github.com/kuberight/kuberight/internal/usage"
 )
 
@@ -149,6 +150,32 @@ func TestForecastNewUIDPreservesAttributionFailures(t *testing.T) {
 			res, body := api.do(t, http.MethodPost, "/api/v1/forecasts", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","resource":"cpu","step":"24h","horizon":30}`)
 			if res.Code != http.StatusUnprocessableEntity || body["error"].(map[string]any)["code"] != "metric_attribution_incomplete" || body["evidence"] != nil || forecaster.request.Horizon != 0 {
 				t.Fatalf("status=%d body=%v forecast=%+v", res.Code, body, forecaster.request)
+			}
+		})
+	}
+}
+
+func TestForecastBudgetAfterLongGap(t *testing.T) {
+	for _, tail := range []int{21, 55, 72} {
+		t.Run(fmt.Sprint(tail), func(t *testing.T) {
+			source := healthyUsage(120)
+			pts := source.history.CPU.Points
+			for i := range pts {
+				pts[i].Timestamp = fixedNow.Truncate(5 * time.Minute).Add(time.Duration(i-len(pts)+1) * 5 * time.Minute)
+			}
+			source.history.CPU.Points = append(pts[:len(pts)-tail-6], pts[len(pts)-tail:]...)
+			api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source, Forecaster: forecast.NewEngine(1)})
+			res, body := api.do(t, http.MethodPost, "/api/v1/forecasts", "alice", `{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","resource":"cpu","step":"5m","horizon":72}`)
+			if tail == 72 {
+				if res.Code != http.StatusOK || len(body["forecast"].([]any)) != 72 {
+					t.Fatalf("enough usable history: %d %v", res.Code, body)
+				}
+			} else if res.Code != http.StatusUnprocessableEntity || body["forecast"] != nil || body["error"].(map[string]any)["code"] != "insufficient_history" {
+				t.Fatalf("short segment: %d %v", res.Code, body)
+			}
+			ev := body["evidence"].(map[string]any)
+			if ev["contiguousPoints"] != float64(tail) || ev["observedPoints"] != 114.0 || ev["horizonSteps"] != 72.0 || ev["firstSelectionScore"] == nil {
+				t.Fatal(ev)
 			}
 		})
 	}

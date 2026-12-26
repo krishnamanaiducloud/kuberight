@@ -283,6 +283,13 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("Retry-After", "1")
 		respondError(w, r, http.StatusTooManyRequests, "forecasting_busy", "the forecasting engine is at capacity; retry shortly")
 		return
+	case errors.Is(err, forecast.ErrInsufficientHistory):
+		// The raw count can pass the initial check while a gap leaves
+		// too few usable intervals. Keep the same history budget in both cases.
+		respondJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error": ErrorBody{Code: "insufficient_history", Message: "collecting history: " + err.Error(), RequestID: requestIDFromContext(r.Context())}, "evidence": evidence,
+		})
+		return
 	case errors.Is(err, forecast.ErrRejected):
 		respondError(w, r, http.StatusUnprocessableEntity, "forecast_rejected", err.Error())
 		return

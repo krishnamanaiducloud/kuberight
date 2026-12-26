@@ -112,7 +112,7 @@ func (engine *Engine) Forecast(ctx context.Context, request Request) (Response, 
 		return Response{}, err
 	}
 	if request.Horizon > len(values) {
-		return Response{}, rejected("the horizon of %d steps is longer than the %d steps of usable history; KubeRight does not forecast further ahead than it has observed", request.Horizon, len(values))
+		return Response{}, fmt.Errorf("%w: the horizon of %d steps is longer than the %d steps of usable history; KubeRight does not forecast further ahead than it has observed", ErrInsufficientHistory, request.Horizon, len(values))
 	}
 	result := forecastSeries(values, request.Horizon, interval, level)
 	now := engine.now().UTC()
@@ -252,7 +252,7 @@ func validateCommon(horizon, intervalSeconds int, resource string, level float64
 // and missing targets are never treated as observations.
 func prepare(samples []float64, timestamps []time.Time, interval time.Duration) (values []float64, interpolated, dropped int, err error) {
 	if len(samples) < minimumHistory {
-		return nil, 0, 0, rejected("at least %d samples are required, got %d", minimumHistory, len(samples))
+		return nil, 0, 0, fmt.Errorf("%w: at least %d samples are required, got %d", ErrInsufficientHistory, minimumHistory, len(samples))
 	}
 	if len(samples) > maximumHistory {
 		return nil, 0, 0, rejected("at most %d samples are accepted", maximumHistory)
@@ -307,7 +307,7 @@ func prepare(samples []float64, timestamps []time.Time, interval time.Duration) 
 	}
 	values = grid[start:]
 	if len(values) < minimumHistory {
-		return nil, 0, 0, rejected("only %d contiguous samples remain after the last gap longer than %d intervals; at least %d are required", len(values), interpolateSteps, minimumHistory)
+		return nil, 0, 0, fmt.Errorf("%w: only %d contiguous samples remain after the last gap longer than %d intervals; at least %d are required", ErrInsufficientHistory, len(values), interpolateSteps, minimumHistory)
 	}
 	return values, interpolated, start, nil
 }
