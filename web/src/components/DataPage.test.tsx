@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
+import { ThemeProvider, getContrastRatio } from '@mui/material/styles'
+import { theme } from '../theme'
 import { DataPage } from './DataPage'
 import { navigation } from '../navigation'
 
@@ -13,9 +15,21 @@ describe('DataPage', () => {
       json: async () => ({ items: [], total: 0, status: { available: true, source: 'kubernetes', asOf: '2026-10-17T12:00:00Z' } }),
     }))
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={client}><MemoryRouter><DataPage title="Clusters" description="Cluster inventory" endpoint="/api/v1/clusters" /></MemoryRouter></QueryClientProvider>)
+    render(
+      <ThemeProvider theme={theme}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter><DataPage title="Clusters" description="Cluster inventory" endpoint="/api/v1/clusters" /></MemoryRouter>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    )
     expect(screen.getByRole('status', { name: 'Loading data' })).toBeInTheDocument()
+    const refresh = screen.getByRole('button', { name: 'Refresh' })
+    expect(refresh).toBeDisabled()
+    const color = getComputedStyle(refresh).color
+    expect(color).toMatch(/^rgb\(/)
+    expect(getContrastRatio(color, theme.palette.background.default)).toBeGreaterThanOrEqual(4.5)
     expect(await screen.findByText('No records')).toBeInTheDocument()
+    expect(refresh).toBeEnabled()
     expect(screen.queryByRole('status', { name: 'Loading data' })).not.toBeInTheDocument()
     expect(screen.getByText(/will not substitute demo data/i)).toBeInTheDocument()
     vi.unstubAllGlobals()

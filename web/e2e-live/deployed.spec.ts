@@ -103,6 +103,8 @@ test('primary navigation and data tabs work against the deployed APIs', async ({
     ['GitOps changes', '/gitops'], ['Audit history', '/audit'], ['Integrations', '/settings'],
   ] as const
   await page.goto('/overview')
+  // The shell may still be mounting when the document load event fires.
+  await expect(page.getByRole('heading', { level: 1, name: 'Rightsize with evidence, not instinct.', exact: true })).toBeVisible()
   const navigation = page.getByRole('navigation', { name: 'Primary navigation' })
   for (const [label, route] of destinations) {
     if (!await navigation.isVisible()) await page.getByRole('button', { name: 'Open navigation' }).click()

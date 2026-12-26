@@ -42,7 +42,16 @@ export const theme = createTheme({
         },
       },
     },
-    MuiButton: { defaultProps: { disableElevation: true } },
+    MuiButton: {
+      defaultProps: { disableElevation: true },
+      // A refetch can finish before the text color transition. Keep both
+      // endpoints readable, including the first frame after re-enabling.
+      styleOverrides: {
+        root: ({ theme }) => ({
+          '&.MuiButton-text.Mui-disabled': { color: theme.palette.text.secondary },
+        }),
+      },
+    },
     MuiTableCell: { styleOverrides: { root: { borderColor: 'rgba(148,188,196,.12)' }, head: { color: '#cde0e5' } } },
     // Tables scroll horizontally on narrow screens; keyboard users must be
     // able to focus the region to scroll it (WCAG 2.1.1).
