@@ -210,7 +210,20 @@ func (source *Source) ownershipGaps(ctx context.Context, plan attributionPlan) s
 	if missing := missingFamilies(families); len(missing) > 0 {
 		return "; Prometheus has no " + strings.Join(missing, ", ") + " series for these pods"
 	}
-	return "; their kube_pod_owner series name controllers that are not linked to this workload, or the pods were created before the current workload object (" + plan.identity.CreatedAt.UTC().Format(time.RFC3339) + ")"
+	// A family can be present between evaluations yet absent at every
+	// instant where the usage query joins against pod ownership. Probe the
+	// same grid, without the controller name or creation filters, so a stale
+	// or unrelated owner cannot be mistaken for a missing scrape.
+	selector := "namespace=" + strconv.Quote(plan.subject.Namespace) + ",pod=~" + strconv.Quote(podPattern(plan.subject))
+	aligned := plan.rangeRequest(`count(kube_pod_owner{` + selector + `,owner_is_controller="true"})`)
+	if err := source.runRequests(ctx, []*promRequest{aligned}); err != nil || len(aligned.result.Warnings) != 0 {
+		return "; could not verify controller samples at the usage evaluation times"
+	}
+	if len(stepValues(aligned.result)) == 0 {
+		return fmt.Sprintf("; kube_pod_owner exists in the window but no matching controller samples were available at the evaluation times from %s through %s. Check kube-state-metrics scrape coverage",
+			plan.effectiveStart.Format(time.RFC3339), plan.end.Format(time.RFC3339))
+	}
+	return "; check controller links and whether the pods predate the current workload object (" + plan.identity.CreatedAt.UTC().Format(time.RFC3339) + ")"
 }
 
 type ownerRecord struct {
