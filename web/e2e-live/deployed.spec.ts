@@ -139,11 +139,31 @@ test('primary navigation and data tabs work against the deployed APIs', async ({
   await expect(containerTabs.first()).toHaveAttribute('aria-selected', 'true')
   const containerCount = await containerTabs.count()
   if (workload) expect(containerCount).toBeGreaterThan(1)
+  // A URL change can precede the new tab's signal request. Reloading at
+  // that point can abort the fetch while the old document is unloading.
+  const waitForSignals = (container: string) => page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return response.request().method() === 'GET' && url.origin === new URL(page.url()).origin &&
+      url.pathname.endsWith('/api/v1/metrics/signals') &&
+      url.searchParams.get('namespace') === fixtureNamespace &&
+      url.searchParams.get('kind') === 'Deployment' &&
+      url.searchParams.get('workload') === (workload ?? 'sample-api') &&
+      url.searchParams.get('container') === container
+  })
+  const checkSignals = async (pending: ReturnType<typeof waitForSignals>) => {
+    const response = await pending
+    expect(response.status()).toBe(200)
+    expect(await response.finished()).toBeNull()
+  }
   if (containerCount > 1) {
     const alternateContainer = (await containerTabs.nth(1).innerText()).trim()
+    const selectedSignals = waitForSignals(alternateContainer)
     await containerTabs.nth(1).click()
     await expect(page).toHaveURL(new RegExp(`[?&]container=${encodeURIComponent(alternateContainer)}(?:&|$)`))
+    await checkSignals(selectedSignals)
+    const reloadedSignals = waitForSignals(alternateContainer)
     await page.reload()
+    await checkSignals(reloadedSignals)
     await expect(page.getByRole('tab', { name: alternateContainer })).toHaveAttribute('aria-selected', 'true')
     await containerTabs.first().click()
     await expect(containerTabs.first()).toHaveAttribute('aria-selected', 'true')
