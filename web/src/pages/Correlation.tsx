@@ -88,7 +88,14 @@ export function Correlation({ title, description }: { title: string; description
     return value.namespace && value.kind && value.workload && value.container ? value : undefined
   }, [params])
   const windows = usageWindows.filter((option) => option.value !== '6h')
-  const usageWindow = windows.find((option) => option.value === params.get('window'))?.value ?? '168h'
+  // Workload details can link to a whole-hour lookback between presets.
+  // Keep that value in the selector and in the query across reloads.
+  const requested = params.get('window')
+  if (requested && /^[1-9]\d{1,2}h$/.test(requested) && !windows.some((option) => option.value === requested)) {
+    const hours = Number(requested.slice(0, -1))
+    if (hours >= 24 && hours <= 720) windows.push({ value: requested, label: `${hours} hours` })
+  }
+  const usageWindow = windows.find((option) => option.value === requested)?.value ?? '168h'
   const choose = (next?: Subject) => {
     const query = new URLSearchParams(params)
     for (const key of ['namespace', 'kind', 'workload', 'container'] as const) {

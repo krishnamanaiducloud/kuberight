@@ -29,4 +29,23 @@ test('correlation restores the evidence window on back, forward and reload', asy
   await page.goForward()
   await expect(window).toHaveText('30 days')
   await expect(page).toHaveURL(/container=api&window=720h/)
+
+  const detail = '/correlation?namespace=shop&kind=Deployment&workload=checkout&container=api&window='
+  await page.goto(detail + '36h')
+  await expect(window).toHaveText('36 hours')
+  await expect.poll(() => requests.at(-1)).toBe('36h')
+  await window.click()
+  await page.getByRole('option', { name: '3 days' }).click()
+  await expect.poll(() => requests.at(-1)).toBe('72h')
+  await page.goBack()
+  await expect(window).toHaveText('36 hours')
+  await page.reload()
+  await expect(window).toHaveText('36 hours')
+  await expect.poll(() => requests.at(-1)).toBe('36h')
+
+  for (const invalid of ['23h', '721h', '036h', '36hours']) {
+    await page.goto(detail + invalid)
+    await expect(window).toHaveText('7 days')
+    await expect.poll(() => requests.at(-1)).toBe('168h')
+  }
 })

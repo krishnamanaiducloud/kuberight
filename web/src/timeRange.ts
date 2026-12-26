@@ -57,8 +57,8 @@ export function customRangeError(range: CustomRange, now = Date.now()): string |
 }
 
 /**
- * Attribution and recommendation windows are bounded to 1h-720h and end now;
- * the closest such window that covers the chart range.
+ * The dashboard links to a whole-hour analysis ending now. Use at least
+ * 24 hours and cap the lookback at the 720-hour API maximum.
  */
 export function analysisWindow(preset: string | undefined, custom?: CustomRange, now = Date.now()): string {
   const span = custom ? now - Date.parse(custom.start) : durationMs(preset ?? '24h')
