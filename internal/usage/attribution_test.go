@@ -310,6 +310,69 @@ func completeScenario(identity WorkloadIdentity) scenario {
 
 func issuesOf(history History) string { return strings.Join(history.ReplicaCoverage.Issues, "; ") }
 
+func TestCoverageRequiresAlignedRunningReplicaTime(t *testing.T) {
+	window := Window{Duration: time.Hour, Step: 15 * time.Second, End: unitEnd.Add(10 * time.Second)}
+	for _, tc := range []struct {
+		name        string
+		cpu, memory int
+		wantIssue   string
+	}{
+		{"shifted memory gap", 240, 209, "memory metrics cover at most 87% of UTC-aligned running replica-time"},
+		{"shifted CPU gap", 215, 240, "CPU metrics cover at most 89% of UTC-aligned running replica-time"},
+		{"exact floor", 216, 216, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := attributedIdentity()
+			id.Pods, id.ExpectedReplicas = id.Pods[:1], 1
+			plan, err := newAttributionPlan(subject, id, window)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := completeScenario(id)
+			// 228/241 samples on the offset range pass the aggregate gate.
+			// The left-open aligned subquery observes 240 Running steps.
+			s.memory = func(i int) float64 {
+				if i < 13 {
+					return -1
+				}
+				return 1
+			}
+			s.podRunning = livePods(id, 240)
+			s.podCPU = livePods(id, float64(tc.cpu))
+			s.podMemory = livePods(id, float64(tc.memory))
+			h, err := NewSource(s.prometheus(plan)).HistoryForIdentity(context.Background(), subject, id, window)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := h.ReplicaCoverage
+			if c.MemoryReplicaCoverage != 228.0/241 || c.Complete != (tc.wantIssue == "") || issuesOf(h) != tc.wantIssue {
+				t.Fatalf("range memory=%g complete=%t issues=%q", c.MemoryReplicaCoverage, c.Complete, issuesOf(h))
+			}
+		})
+	}
+}
+
+func TestAlignedReplicaTimeWeightsUIDsWithoutTransferringSurplus(t *testing.T) {
+	id := attributedIdentity()
+	s := completeScenario(id)
+	a := replicaKey{pod: id.Pods[0].Name, uid: id.Pods[0].UID}
+	b := replicaKey{pod: id.Pods[1].Name, uid: id.Pods[1].UID}
+	s.podRunning[a], s.podRunning[b] = 10, 10
+	s.podCPU[a], s.podCPU[b] = 10, 10
+	s.podMemory[a], s.podMemory[b] = 8, 10
+	h, err := runScenario(t, id, s)
+	if err != nil || !h.ReplicaCoverage.Complete {
+		t.Fatalf("80%% per Pod and 90%% aggregate should pass: %v %v", err, issuesOf(h))
+	}
+	// Shorten the second Pod's Running time. Its extra metric samples must
+	// not fill the first Pod's gaps, even though raw counts total 18/19.
+	s.podRunning[b] = 9
+	h, err = runScenario(t, id, s)
+	if err != nil || h.ReplicaCoverage.Complete || !strings.Contains(issuesOf(h), "memory metrics cover at most 89% of UTC-aligned running replica-time") {
+		t.Fatalf("aligned 17/19 must fail: %v %v", err, issuesOf(h))
+	}
+}
+
 func TestHistoryCompleteWhenEveryExpectedReplicaReportsEveryStep(t *testing.T) {
 	identity := attributedIdentity()
 	history, err := runScenario(t, identity, completeScenario(identity))

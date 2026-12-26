@@ -703,6 +703,12 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 		MemoryRisk:    assessMemoryRisk(input, fact.trends.Memory, fact.quality.Sufficient),
 	}
 	assessment.Checks = append(assessment.Checks, schedulingCheck(input, values))
+	if input.severeCPUConstraint() {
+		assessment.Checks = append(assessment.Checks, Check{
+			Name: "Severe CPU constraint", Status: CheckFail,
+			Detail: "Review CPU relief separately and collect a new sizing window after pressure subsides.",
+		})
+	}
 	if input.SampleIntervalSeconds > 0 {
 		step := time.Duration(input.SampleIntervalSeconds) * time.Second
 		assessment.Seasonality = stats.DetectSeasonality(input.CPUSamplesMilli, []int{int(24 * time.Hour / step), int(7 * 24 * time.Hour / step)}, 0.5)

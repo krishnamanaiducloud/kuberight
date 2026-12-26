@@ -321,6 +321,14 @@ func (input Input) throttled() bool {
 	return input.ObservedCPUThrottlingRatio >= throttlingThreshold || input.ObservedCPUThrottlingPeakRatio >= peakThrottlingThreshold || input.ObservedCPUThrottlingMaxRatio >= severePeakThrottlingThreshold
 }
 
+// A single throttled interval protects CPU, but does not establish a
+// sustained change in the amount of work the container can process.
+func (input Input) severeCPUConstraint() bool {
+	return input.ObservedCPUThrottlingRatio >= severeThrottlingThreshold ||
+		input.ObservedCPUThrottlingPeakRatio >= severePeakThrottlingThreshold ||
+		input.ObservedCPUPressureRatio >= severeCPUPressureThreshold
+}
+
 // Provenance makes a recommendation reproducible and allows consumers to
 // reject advice after its workload or observation window has changed.
 type Provenance struct {
@@ -938,6 +946,12 @@ func Recommend(input Input) (Recommendation, error) {
 		maximumReduction = 0
 	}
 	memoryMaximumReduction := maximumReduction
+	// Removing a severe CPU bottleneck can increase concurrency and memory
+	// demand. Preserve both memory amounts until that new load is measured.
+	if input.severeCPUConstraint() {
+		memoryMaximumReduction = 0
+		warnings = append(warnings, "Severe CPU contention can mask memory demand. Reassess memory after CPU pressure subsides.")
+	}
 	if input.ObservedOOMKills > 0 {
 		memoryMaximumReduction = 0
 		warnings = append(warnings, "observed OOM kills prevent memory request and limit reductions")

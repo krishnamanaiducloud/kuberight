@@ -91,3 +91,20 @@ for separate replay and acceptance checks. Run the forecast verifier with
 `--require-ready` when deciding whether to promote. Local provenance cannot
 replace trusted signatures. No step publishes to a public registry, tags a
 release or requests a workflow.
+
+## Interpreting a constrained control
+
+A high CPU request or limit in a preview can be protective. When mean CFS
+throttling reaches 25%, its interval P95 reaches 50%, or mean CPU wait
+pressure reaches 20%, KubeRight withholds approval and preserves the memory
+request and limit as floors. More work can run after CPU relief. Measure a
+fresh window at that load before deciding how much memory to release. A
+single throttled interval still protects CPU without implying sustained
+contention. Inspect the assessment status before using any preview amount.
+
+Check the range-query coverage and the sample counts aligned to UTC. The
+90% replica-time floor applies to both. A Pod contributes at most its own
+Running count to the aligned total, so surplus observations from one UID
+cannot make up for missing observations on another. The separate 80%
+per-Pod floor remains in force. Raw counts bound the possible overlap.
+Inspect the native replica audit before a controlled trial.

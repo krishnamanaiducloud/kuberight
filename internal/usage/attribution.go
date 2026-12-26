@@ -1120,6 +1120,11 @@ func coverageFor(plan attributionPlan, summary populationSummary, evidence repli
 	})
 	revisions := map[string]bool{}
 	grace := max(5*time.Minute, 2*plan.step)
+	// Prometheus aligns subquery steps to UTC independently of the range
+	// query's start. A shifted range can hide missing slots on that grid.
+	// Bound each UID's credit by its own Running time so trailing samples
+	// cannot compensate for a different Pod's gaps.
+	var alignedRunning, alignedCPU, alignedMemory int
 	notAttributed, staleUIDs, predates, incompleteLive := 0, 0, 0, 0
 	for _, key := range keys {
 		pod, isLive := live[key]
@@ -1136,6 +1141,9 @@ func coverageFor(plan attributionPlan, summary populationSummary, evidence repli
 		if observation.Revision != "" {
 			revisions[observation.Revision] = true
 		}
+		alignedRunning += observation.RunningSamples
+		alignedCPU += min(observation.RunningSamples, observation.CPUSamples)
+		alignedMemory += min(observation.RunningSamples, observation.MemorySamples)
 		lifetime := float64(max(observation.RunningSamples, observation.CPUSamples, observation.MemorySamples))
 		observation.CPUCoverage = ratio(float64(observation.CPUSamples), lifetime)
 		observation.MemoryCoverage = ratio(float64(observation.MemorySamples), lifetime)
@@ -1205,6 +1213,16 @@ func coverageFor(plan attributionPlan, summary populationSummary, evidence repli
 	}
 	if summary.expectedTime > 0 && result.MemoryReplicaCoverage < minimumReplicaTimeCoverage {
 		issue("memory metrics cover %s of the expected replica-time", percent(result.MemoryReplicaCoverage))
+	}
+	// Keep the expected-population ratios above and the individual Pod
+	// threshold separate. Apply the replica-time floor to both grids.
+	if alignedRunning > 0 {
+		if share := ratio(float64(alignedCPU), float64(alignedRunning)); share < minimumReplicaTimeCoverage {
+			issue("CPU metrics cover at most %s of UTC-aligned running replica-time", percent(share))
+		}
+		if share := ratio(float64(alignedMemory), float64(alignedRunning)); share < minimumReplicaTimeCoverage {
+			issue("memory metrics cover at most %s of UTC-aligned running replica-time", percent(share))
+		}
 	}
 	if result.CPUTemporalCoverage < minimumReplicaCoverage {
 		issue("exact CPU history covers %s of the requested window", percent(result.CPUTemporalCoverage))
