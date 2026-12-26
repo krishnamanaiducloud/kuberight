@@ -131,7 +131,7 @@ export function LineChart({ title, series, band, references = [], format, height
   return (
     <Box>
       {series.length >= 2 && (
-        <Stack direction="row" sx={{ gap: 2, mb: 1 }} aria-label={`${title} legend`}>
+        <Stack role="group" direction="row" sx={{ gap: 2, mb: 1 }} aria-label={`${title} legend`}>
           {series.map((item) => (
             <Stack key={item.name} direction="row" sx={{ alignItems: 'center', gap: 0.75 }}>
               <Box sx={{ width: 14, height: 3, borderRadius: 2, bgcolor: item.color }} />
@@ -155,7 +155,7 @@ export function LineChart({ title, series, band, references = [], format, height
           tabIndex={0}
           onKeyDown={onKeyDown}
           onBlur={() => setActive(null)}
-          style={{ display: 'block', outline: 'none' }}
+          style={{ display: 'block' }}
         >
           {yTicks.map((tick) => (
             <g key={tick}>

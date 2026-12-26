@@ -108,7 +108,10 @@ test('primary navigation and data tabs work against the deployed APIs', async ({
     if (!await navigation.isVisible()) await page.getByRole('button', { name: 'Open navigation' }).click()
     await navigation.getByRole('link', { name: label }).click()
     await expect(page).toHaveURL(new RegExp(`${route.replaceAll('/', '\\/')}\\/?$`))
-    await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible()
+    // The URL can change while Suspense still shows the previous route.
+    // Wait for this view before the next click or full-page navigation.
+    const heading = route === '/overview' ? 'Rightsize with evidence, not instinct.' : label
+    await expect(page.getByRole('heading', { level: 1, name: heading, exact: true }), route).toBeVisible()
   }
 
   const approvalResponses: URL[] = []

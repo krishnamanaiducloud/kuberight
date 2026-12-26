@@ -220,7 +220,7 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
           </Stack>
 
           {query.isLoading ? (
-            <Stack sx={{ gap: 1 }} aria-label="Loading data"><Skeleton height={48} /><Skeleton height={48} /><Skeleton height={48} /></Stack>
+            <Stack role="status" sx={{ gap: 1 }} aria-label="Loading data"><Skeleton height={48} /><Skeleton height={48} /><Skeleton height={48} /></Stack>
           ) : items.length === 0 && !query.error ? (
             <Box sx={{ textAlign: 'center', py: 8 }}>
               <CircularProgress size={28} variant="determinate" value={100} aria-hidden="true" aria-label={undefined} sx={{ color: 'text.secondary', mb: 2 }} />

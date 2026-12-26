@@ -141,7 +141,7 @@ export function AnalyzeDialog({ open, onClose, namespace, workload }: AnalyzeDia
           <Stack sx={{ gap: 1.5 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' }, gap: 1 }}>
               <Typography variant="body2">{finished} of {targets.length} containers analyzed</Typography>
-              <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', justifyContent: { sm: 'flex-end' } }} aria-label="Analysis outcomes">
+              <Stack role="group" direction="row" sx={{ gap: 1, flexWrap: 'wrap', justifyContent: { sm: 'flex-end' } }} aria-label="Analysis outcomes">
                 {(Object.keys(analysisOutcomes) as AnalysisOutcome[]).filter((outcome) => tally.has(outcome)).map((outcome) => (
                   <Chip key={outcome} size="small" variant="outlined" color={analysisOutcomes[outcome].color} label={`${tally.get(outcome)} ${analysisOutcomes[outcome].label.toLowerCase()}`} />
                 ))}

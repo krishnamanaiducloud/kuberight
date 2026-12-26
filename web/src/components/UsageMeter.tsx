@@ -34,7 +34,7 @@ export function UsageMeter({ label, requested, average, p95, format }: UsageMete
         </Box>
       }
     >
-      <Box tabIndex={0} aria-label={`${label}: requested ${format(requested)}, average ${format(average)}, P95 ${format(p95)}`} sx={{ minWidth: 140, outline: 'none' }}>
+      <Box role="group" tabIndex={0} aria-label={`${label}: requested ${format(requested)}, average ${format(average)}, P95 ${format(p95)}`} sx={{ minWidth: 140 }}>
         <Box sx={{ position: 'relative', height: 10, my: 0.5 }}>
           <Box sx={{ position: 'absolute', inset: 0, width: percent(requested), borderRadius: '0 4px 4px 0', bgcolor: 'rgba(57,135,229,.22)' }} />
           <Box sx={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: percent(average), borderRadius: '0 4px 4px 0', bgcolor: seriesColors[0] }} />

@@ -129,7 +129,7 @@ function EffectivePolicy({ revision }: { revision: number }) {
         <Button variant="outlined" onClick={() => subject && resolve.mutate({ target: subject, revision })} disabled={!subject || (current && resolve.isPending)} sx={{ mt: 1.5 }}>Resolve</Button>
         {current && resolve.error && <Box sx={{ mt: 1.5 }}><RequestAlert error={resolve.error} resource="the effective policy" /></Box>}
         {result && (
-          <Box sx={{ mt: 1.5 }} aria-label="Resolution">
+          <Box role="group" sx={{ mt: 1.5 }} aria-label="Resolution">
             <Typography variant="body2">
               Applies: <strong>{result.source === 'built_in' ? `built-in ${result.name} profile` : result.matchedPolicy?.name}</strong>
               {result.matchedPolicy && ` · ${scopeLabel(result.matchedPolicy.scope)} · priority ${result.matchedPolicy.priority}`}

@@ -153,7 +153,7 @@ test('reports each analysis outcome instead of a generic skip', async ({ page },
   await expect(results.getByText('Already right-sized', { exact: true })).toBeVisible()
   await expect(results.getByText('Insufficient usage history', { exact: true })).toBeVisible()
   await expect(results.getByText('Incomplete workload attribution', { exact: true })).toBeVisible()
-  const outcomes = dialog.getByLabel('Analysis outcomes')
+  const outcomes = dialog.getByRole('group', { name: 'Analysis outcomes' })
   await expect(outcomes.getByText('1 already right-sized')).toBeVisible()
   await expect(outcomes.getByText('1 insufficient usage history')).toBeVisible()
   await expect(dialog.getByText(/skipped/)).toHaveCount(0)

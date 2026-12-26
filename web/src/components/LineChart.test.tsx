@@ -12,7 +12,7 @@ describe('LineChart', () => {
     expect(container.querySelectorAll('path[stroke="#3987e5"]')).toHaveLength(1)
     expect(screen.getByText('Request 500m')).toBeInTheDocument()
     // A single series needs no legend.
-    expect(screen.queryByLabelText('CPU legend')).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'CPU legend' })).not.toBeInTheDocument()
 
     fireEvent.keyDown(screen.getByRole('img', { name: /CPU chart/ }), { key: 'ArrowRight' })
     expect(screen.getByRole('status')).toHaveTextContent('100m')
@@ -22,7 +22,7 @@ describe('LineChart', () => {
     render(
       <LineChart title="Memory" series={[{ name: 'Observed', color: seriesColors[0], points }, { name: 'Forecast', color: seriesColors[1], points }]} format={String} />,
     )
-    expect(screen.getByLabelText('Memory legend')).toHaveTextContent('Forecast')
+    expect(screen.getByRole('group', { name: 'Memory legend' })).toHaveTextContent('Forecast')
     render(<LineChart title="Disk" series={[]} format={String} />)
     expect(screen.getByText(/No disk samples/)).toBeInTheDocument()
   })

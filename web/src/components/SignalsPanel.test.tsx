@@ -30,6 +30,7 @@ describe('SignalsPanel', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const { container } = render(<QueryClientProvider client={client}><SignalsPanel subject={{ namespace: 'shop', kind: 'Deployment', workload: 'api', container: 'app' }} usageWindow="1h" /></QueryClientProvider>)
     expect(await screen.findByText('Containers were OOM-killed', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Event legend' })).toBeInTheDocument()
     expect(screen.getByText('CPU ↔ throttling: r = 0.97')).toBeInTheDocument()
     expect(screen.getByText('OOM kill ×2')).toBeInTheDocument()
     expect(screen.getAllByText('CPU throttling').length).toBeGreaterThan(0)

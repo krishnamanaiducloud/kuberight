@@ -10,7 +10,7 @@ const base: Stability = {
 describe('stability panel', () => {
   it('shows quiet controls when nothing was held', () => {
     render(<StabilityPanel stability={base} />)
-    const controls = screen.getByLabelText('Stability controls')
+    const controls = screen.getByRole('group', { name: 'Stability controls' })
     expect(controls).toHaveTextContent('Minimum change 5%')
     expect(controls).toHaveTextContent('Cooldown 24h · not active')
     expect(controls).toHaveTextContent('No oscillation')
@@ -24,7 +24,7 @@ describe('stability panel', () => {
       oscillating: true, directionChanges: 2, requiredObservations: 2, consistentObservations: 1, changed: false,
       reductionsHeld: ['CPU: requests or limits changed recently.'], suppressedChanges: ['memory request 1Gi to 1000Mi is below the 5% minimum meaningful change'],
     }} />)
-    expect(screen.getByLabelText('Stability controls')).toHaveTextContent(/Cooldown until/)
+    expect(screen.getByRole('group', { name: 'Stability controls' })).toHaveTextContent(/Cooldown until/)
     expect(screen.getByText(/Oscillating · 2 direction changes/)).toBeInTheDocument()
     expect(screen.getByText('Observations 1 of 2')).toBeInTheDocument()
     expect(screen.getByText(/Reductions held: CPU: requests or limits changed recently./)).toBeInTheDocument()

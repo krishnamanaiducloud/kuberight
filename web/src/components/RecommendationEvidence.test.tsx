@@ -31,9 +31,9 @@ describe('recommendation evidence', () => {
     expect(screen.getByText(/Generation 14 · prod-us/)).toBeInTheDocument()
     expect(screen.getByText('CPU 1,900 · memory 1,898')).toBeInTheDocument()
     expect(screen.getByText('3 of 3 attributed pods observed · complete')).toBeInTheDocument()
-    expect(screen.getByLabelText('Replica completeness')).toHaveTextContent('All expected replicas covered')
+    expect(screen.getByRole('group', { name: 'Replica completeness' })).toHaveTextContent('All expected replicas covered')
     expect(screen.getByText('Optimizer')).toBeInTheDocument()
-    expect(screen.getByLabelText('Technical provenance')).toHaveTextContent('Spec aaaaaaaaaaaa…')
+    expect(screen.getByRole('group', { name: 'Technical provenance' })).toHaveTextContent('Spec aaaaaaaaaaaa…')
   })
 
   it('blocks expired Prometheus evidence but keeps caller evidence explicitly manual', () => {
@@ -67,7 +67,7 @@ describe('recommendation evidence', () => {
     render(<RecommendationEvidence record={historical} now={now} />)
     expect(screen.getByText(/Every pod in the window, including replaced ones · 2 revisions/)).toBeInTheDocument()
     expect(screen.getByText('2–6 · 3 scaling changes')).toBeInTheDocument()
-    expect(screen.getByLabelText('Replica completeness')).toHaveTextContent('CPU replica-time 87%')
+    expect(screen.getByRole('group', { name: 'Replica completeness' })).toHaveTextContent('CPU replica-time 87%')
     const gaps = screen.getByLabelText('Coverage gaps')
     // The two adjacent low buckets merge into one range at their lowest share.
     expect(gaps.querySelectorAll('li')).toHaveLength(1)

@@ -108,7 +108,7 @@ export function SignalsPanel({ subject, usageWindow, range }: { subject: Subject
         {data.spikes && spikeLabel(data.spikes) && <Chip size="small" variant="outlined" color={data.spikes.classification === 'rare' ? 'default' : 'warning'} label={spikeLabel(data.spikes)} />}
         {!data.latencyConfigured && <Typography variant="caption" color="text.secondary">Set KUBERIGHT_LATENCY_QUERY to correlate application latency.</Typography>}
         <Box sx={{ flexGrow: 1 }} />
-        <Stack direction="row" sx={{ gap: 1.5 }} aria-label="Event legend">
+        <Stack role="group" direction="row" sx={{ gap: 1.5 }} aria-label="Event legend">
           {Object.values(eventStyle).map((style) => (
             <Stack key={style.label} direction="row" sx={{ gap: 0.5, alignItems: 'center' }}>
               <Box sx={{ width: 3, height: 14, bgcolor: statusColors[style.tone], borderRadius: 1 }} />
