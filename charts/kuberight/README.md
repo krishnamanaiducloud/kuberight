@@ -189,3 +189,7 @@ KubeRight does not claim a calibrated memory leak classifier, guaranteed
 time-to-OOM prediction, or complete causal OOM diagnosis. Missing telemetry is
 shown as unavailable. Review the [known limitations](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/known-limitations.md)
 before enabling recommendations.
+
+## Signature verification
+
+For releases signed with the [Cosign release key](https://raw.githubusercontent.com/krishnamanaiducloud/kuberight/main/cosign.pub), check the SHA-256 fingerprint of the DER public key against `artifacthub.io/signKey` and a trusted copy. Verify the immutable chart manifest digest using `cosign verify --key cosign.pub --new-bundle-format=false registry-1.docker.io/mohankrishna999/kuberight@sha256:<digest>`. The Signed badge depends on registry evidence for each version.

@@ -12,6 +12,10 @@ maintainers:
   - name: KubeRight maintainers
 icon: https://raw.githubusercontent.com/krishnamanaiducloud/kuberight/main/web/public/favicon.svg
 annotations:
+  artifacthub.io/signKey: |
+    fingerprint: F5633256A9BA53D76A1C9C73FC408ACD46565C94CFCB9154910EE0B15AD53F92
+    url: https://raw.githubusercontent.com/krishnamanaiducloud/kuberight/main/cosign.pub
+  artifacthub.io/category: monitoring-logging
   artifacthub.io/license: Apache-2.0
   artifacthub.io/prerelease: "true"
   artifacthub.io/links: |
