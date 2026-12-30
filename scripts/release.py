@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import registry_probe
 
 
-IMAGE = "docker.io/mohankrishna999/kuberight"
+IMAGE = "docker.io/mohankrishna999/kuberight-runtime"
 IDENTITY = "https://github.com/krishnamanaiducloud/kuberight/.github/workflows/release.yaml@refs/tags/"
 ISSUER = "https://token.actions.githubusercontent.com"
 
@@ -70,7 +70,7 @@ def publish(app, chart_version):
         raise ValueError("protected dockerhub-release environment is missing required secret names")
     if run("git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}", capture=True):
         raise ValueError(f"immutable source tag already exists: {tag}")
-    for candidate in (f"{IMAGE}:{app}", f"{IMAGE}:{chart_version}"):
+    for candidate in (f"{IMAGE}:{app}", f"docker.io/mohankrishna999/kuberight:{chart_version}"):
         state = registry_probe.probe(candidate)["state"]
         if state != "missing":
             raise ValueError(f"immutable registry tag already exists: {candidate}")

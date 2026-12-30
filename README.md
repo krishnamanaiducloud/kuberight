@@ -1,17 +1,19 @@
 <img src="web/public/favicon.svg" alt="KubeRight logo" width="72" height="72">
 
+Starting with 0.1.0-rc.17 the runtime image uses `docker.io/mohankrishna999/kuberight-runtime`. The Helm chart remains at `oci://registry-1.docker.io/mohankrishna999/kuberight`. Use the new image repository when overriding chart values.
+
 # KubeRight
 
 KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a single Go service that serves the API, the React dashboard, recommendations, diagnostics, and a built-in forecasting engine, installed with a Helm chart or standalone manifests. It needs only an existing Prometheus.
 
 > [Artifact Hub](https://artifacthub.io/packages/helm/kuberight/kuberight)
-> lists chart `0.1.0-rc.13.1` for app `0.1.0-rc.13`. Use the chart version
+> package target is chart `0.1.0-rc.17.1` for app `0.1.0-rc.17`. Use the chart version
 > with Helm. The shorter tag resolves to a container image. Verified Publisher
 > establishes repository control. Production approval remains open.
 
 ## Evaluating the accuracy candidate
 
-The development tree targets app `0.1.0-rc.16` and chart `0.1.0-rc.16.1`.
+The development tree targets app `0.1.0-rc.17` and chart `0.1.0-rc.17.1`.
 These are local candidate versions. Use a verified local image and chart
 together when evaluating this tree. The public install instructions below
 refer to the published release. Read [measurement safeguards](docs/known-limitations.md#measuring-recommendation-safety)
@@ -31,7 +33,7 @@ See [Helm chart publishing](docs/helm-publishing.md) for maintainer steps.
 ```sh
 helm upgrade --install kuberight \
   oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.13.1 --namespace kuberight --create-namespace
+  --version 0.1.0-rc.17.1 --namespace kuberight --create-namespace
 ```
 
 Before deployment, review the [production readiness report](docs/PRODUCTION-READINESS.md)
@@ -628,7 +630,7 @@ signing. For older releases with independent version numbers, verify the
 exact manifest references from the release record directly.
 
 ```sh
-cosign verify --new-bundle-format=false --key cosign.pub "docker.io/mohankrishna999/kuberight@$IMAGE_DIGEST"
+cosign verify --new-bundle-format=false --key cosign.pub "docker.io/mohankrishna999/kuberight-runtime@$IMAGE_DIGEST"
 cosign verify --new-bundle-format=false --key cosign.pub "registry-1.docker.io/mohankrishna999/kuberight@$CHART_DIGEST"
 ```
 

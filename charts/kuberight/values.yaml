@@ -16,7 +16,7 @@ namespace:
 replicaCount: 1
 
 image:
-  repository: docker.io/mohankrishna999/kuberight
+  repository: docker.io/mohankrishna999/kuberight-runtime
   # Empty means Chart.appVersion. Release workflows publish immutable semver tags.
   tag: ""
   digest: ""

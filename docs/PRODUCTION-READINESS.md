@@ -2,7 +2,7 @@
 
 ## Accuracy candidate
 
-App `0.1.0-rc.16` and chart `0.1.0-rc.16.1` remain under evaluation.
+App `0.1.0-rc.17` and chart `0.1.0-rc.17.1` remain under evaluation.
 See [measurement safeguards](known-limitations.md#measuring-recommendation-safety). Production approval
 requires representative held-out forecasts, controlled rollout comparisons,
 and the signed release process. Local tests do not establish these results.

@@ -87,7 +87,7 @@ jobs:
       contents: write
       id-token: write
     env:
-      BACKEND_IMAGE: docker.io/mohankrishna999/kuberight
+      BACKEND_IMAGE: docker.io/mohankrishna999/kuberight-runtime
       VERSION: ${{ needs.version.outputs.version }}
       CHART_VERSION: ${{ needs.version.outputs.chart_version }}
     steps:
