@@ -71,9 +71,10 @@
       "type": "string",
       "enum": [
         "observe",
-        "recommend"
+        "recommend",
+        "approval"
       ],
-      "description": "KubeRight is read-only in both modes; apply mode was removed."
+      "description": "Only approval permits an explicit GitOps pull request. No mode changes cluster resources."
     },
     "basePath": {
       "type": "string",

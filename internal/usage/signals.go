@@ -33,17 +33,18 @@ type Event struct {
 // Signals are the series and events for one container on a shared time axis.
 // Optional series are nil when their source metrics are absent.
 type Signals struct {
-	Subject    Subject   `json:"subject"`
-	Start      time.Time `json:"start"`
-	End        time.Time `json:"end"`
-	Step       string    `json:"step"`
-	CPU        Series    `json:"cpu"`
-	Memory     Series    `json:"memory"`
-	Throttling *Series   `json:"throttling,omitempty"`
-	Replicas   *Series   `json:"replicas,omitempty"`
-	Latency    *Series   `json:"latency,omitempty"`
-	Events     []Event   `json:"events"`
-	Warnings   []string  `json:"warnings"`
+	Diagnostics map[string]*Series `json:"diagnostics,omitempty"`
+	Subject     Subject            `json:"subject"`
+	Start       time.Time          `json:"start"`
+	End         time.Time          `json:"end"`
+	Step        string             `json:"step"`
+	CPU         Series             `json:"cpu"`
+	Memory      Series             `json:"memory"`
+	Throttling  *Series            `json:"throttling,omitempty"`
+	Replicas    *Series            `json:"replicas,omitempty"`
+	Latency     *Series            `json:"latency,omitempty"`
+	Events      []Event            `json:"events"`
+	Warnings    []string           `json:"warnings"`
 }
 
 // LatencyTemplate is an operator-supplied PromQL expression with $namespace,
@@ -115,11 +116,38 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 	if latency != "" {
 		queries = append(queries, &query{name: "latency", unit: "seconds", expression: latency.Render(subject)})
 	}
+	// Diagnostic series are optional and never feed sizing. Keep the fan-out
+	// bounded even for long time ranges. Rates describe the busiest replica.
+	sel := "{" + subject.selector() + "}"
+	windowRate := "[" + rateWindow(window.Step) + "]"
+	age := "(time() - (container_start_time_seconds" + sel + " or on(namespace,pod,container) kube_pod_container_state_started" + sel + "))"
+	cpu := "rate(container_cpu_usage_seconds_total" + sel + windowRate + ") * 1000"
+	memory := "container_memory_working_set_bytes" + sel
+	extra := []*query{}
+	for _, m := range []struct{ name, unit, prom string }{
+		{"rss", "bytes", "container_memory_rss" + sel},
+		{"cache", "bytes", "container_memory_cache" + sel},
+		{"swap", "bytes", "container_memory_swap" + sel},
+		{"periods", "periods/s", "rate(container_cpu_cfs_periods_total" + sel + windowRate + ")"},
+		{"throttledPeriods", "periods/s", "rate(container_cpu_cfs_throttled_periods_total" + sel + windowRate + ")"},
+		{"throttledSeconds", "s/s", "rate(container_cpu_cfs_throttled_seconds_total" + sel + windowRate + ")"},
+		{"runnable", "s/s", "rate(container_cpu_schedstat_runqueue_seconds_total" + sel + windowRate + ")"},
+		{"startupCpu", "millicores", "(" + cpu + ") and on(namespace,pod,container) (" + age + " >= 0 < 120)"},
+		{"steadyCpu", "millicores", "(" + cpu + ") and on(namespace,pod,container) (" + age + " >= 120)"},
+		{"startupMemory", "bytes", memory + " and on(namespace,pod,container) (" + age + " >= 0 < 120)"},
+		{"steadyMemory", "bytes", memory + " and on(namespace,pod,container) (" + age + " >= 120)"},
+	} {
+		extra = append(extra, &query{name: m.name, unit: m.unit, expression: "max(" + m.prom + ")"})
+	}
+	queries = append(queries, extra...)
+	limit := make(chan struct{}, 4)
 	var wait sync.WaitGroup
 	for _, item := range queries {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
+			limit <- struct{}{}
+			defer func() { <-limit }()
 			item.result, item.err = source.client.QueryRange(ctx, metrics.RangeQuery{Name: "signals." + item.name, Expression: item.expression, Start: start, End: end, Step: window.Step})
 		}()
 	}
@@ -138,6 +166,12 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 		converted := toSeries(item.name, item.unit, item.result)
 		if len(converted.Points) > 0 || item.required {
 			series[item.name] = &converted
+		}
+	}
+	signals.Diagnostics = map[string]*Series{}
+	for _, q := range extra {
+		if s := series[q.name]; s != nil {
+			signals.Diagnostics[q.name] = s
 		}
 	}
 	signals.CPU, signals.Memory = *series["cpu"], *series["memory"]

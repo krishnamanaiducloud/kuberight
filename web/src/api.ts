@@ -10,6 +10,7 @@ export type ApiStatus = {
 export type ApiRecord = Record<string, unknown>
 
 export type CollectionEnvelope = {
+ reservations?: Array<{scope:string;name:string;pods:number;cpuMilli:number;memoryBytes:number}> | null
   items: ApiRecord[]
   pagination?: {
     page: number
@@ -169,6 +170,7 @@ export type ReplicaEvents = {
 }
 
 export type RecommendationRecord = {
+  nativeSidecar?: boolean
   canSnooze?: boolean
   snoozeUntil?: string
   id: string
@@ -401,6 +403,8 @@ export type CorrelationResponse = {
 }
 
 export type ContainerSpec = {
+  storageRequestBytes?: number
+  storageLimitBytes?: number
   name: string
   cpuRequestMilli: number
   cpuLimitMilli: number
@@ -436,6 +440,7 @@ export type HistoryResponse = {
 }
 
 export type ForecastResponse = {
+ outlook?:{current?:ContainerSpec;trend?:{significant:boolean;growthPerDayPercent:number};seasonality?:{detected:boolean;periodSteps:number;strength:number}}
   evidence?: {
     observedPoints: number
     expectedPoints: number
@@ -665,6 +670,7 @@ export type SignalsResponse = {
     step: string
     cpu: UsageSeries
     memory: UsageSeries
+    diagnostics?: Record<string, UsageSeries>
     throttling?: UsageSeries
     replicas?: UsageSeries
     latency?: UsageSeries

@@ -309,6 +309,10 @@ func podContainers(input Input, replacement *ContainerResources) ([]ContainerRes
 // larger of its long-running containers (application containers plus native
 // sidecars) and its peak init phase (each init container plus the sidecars
 // started before it), plus RuntimeClass overhead.
+// EffectiveRequests returns the peak across the ordered startup and running phases.
+func EffectiveRequests(pod PodContext) (int64, int64) {
+	return effectivePodRequests(Input{Pod: &pod}, ContainerResources{})
+}
 func effectivePodRequests(input Input, replacement ContainerResources) (cpu, memory int64) {
 	pick := func(container ContainerResources) ContainerResources {
 		if container.Name == input.Container {

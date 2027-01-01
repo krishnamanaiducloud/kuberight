@@ -7,17 +7,28 @@ recommendations. Its ServiceAccount is read-only: it does not patch or restart
 workloads. Applying an approved recommendation remains an operator or GitOps
 action.
 
+## Review a multi-container workload
+
+Open **Workloads**, choose a namespace and select a controller. The filters distinguish multiple containers, init-driven scheduling and Kubernetes native sidecars. Expand **Reserved capacity** for totals over every matching page in the authorized scope. Jobs have no continuous reservation in that breakdown.
+
+1. Select a container name. Compare its request, limit, usage distribution, startup peaks and throttling. Inspect the attribution window before generating a recommendation. A missing series is unknown. Short init processes can finish between scrapes.
+2. Read **Scheduling request** and **Reserved capacity**. For example, an app and idle helper totaling 270m plus a 50m native sidecar run at 320m. A preceding 900m init sets the CPU scheduling request. A later 256 MiB migration overlapping the 32 MiB sidecar sets a 288 MiB memory floor. With two replicas, the example reserves 1.8 cores and 576 MiB. At USD 0.045 per CPU-hour, USD 0.006 per GiB-hour and 720 hours it costs an estimated USD 60.75. Reducing app CPU alone would leave that CPU reservation unchanged.
+3. Expand **What if** to change one container, headroom, rates and replicas. Review QoS, HPA, quotas and node fit before exporting a reviewed patch. Use **Forecast** for a container, the workload envelope or the observed namespace. Daily horizons require long, contiguous history. Prediction intervals describe uncertainty.
+4. Check admitted replicas for injected containers, debug sessions and temporary startup boosts. Confirm resource changes against the source template and use the rollback values if health deteriorates.
+
+The default `--set operationMode=recommend` permits role-authorized review records and file downloads. It blocks Git writes even with configured credentials. For an explicit Git pull request use `--set operationMode=approval`, protected administrator access and a configured Git provider. Demo access cannot create pull requests. Use `observe` for inventory without recommendation generation. The chart rejects mutation mode. Kubernetes resize discovery is informational. No cluster apply or resize permission is granted.
+
 ## Choose an installation
 
 KubeRight compares Kubernetes requests with Prometheus usage. It forecasts resource demand and estimates how a change may affect monthly cost. Workload changes stay in your deployment process. A recorded approval alone changes no workload.
 
-The chart, appVersion and Linux amd64 production image use `0.1.0-rc.18.1`. Use Kubernetes 1.35 or newer, Helm 3.8+ or Helm 4, and an existing Prometheus with cAdvisor and kube-state-metrics for historical evidence. Confirm the target with `kubectl config current-context`. The default ServiceAccount reads only its namespace. Cluster-wide visibility requires permission to install the chart's read-only ClusterRole and binding.
+The chart, appVersion and Linux amd64 production image use `0.1.0-rc.19.1`. Use Kubernetes 1.35 or newer, Helm 3.8+ or Helm 4, and an existing Prometheus with cAdvisor and kube-state-metrics for historical evidence. Confirm the target with `kubectl config current-context`. The default ServiceAccount reads only its namespace. Cluster-wide visibility requires permission to install the chart's read-only ClusterRole and binding.
 
 ### Start with a single replica
 
 ```sh
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.18.1 -n kuberight --create-namespace --wait --timeout 5m
+  --version 0.1.0-rc.19.1 -n kuberight --create-namespace --wait --timeout 5m
 kubectl -n kuberight port-forward svc/kuberight 8080:8080
 ```
 
@@ -26,7 +37,7 @@ Open [Overview](http://localhost:8080/overview), [Workloads](http://localhost:80
 ### Select platform and replica profiles
 
 ```sh
-helm pull oci://registry-1.docker.io/mohankrishna999/kuberight --version 0.1.0-rc.18.1 --untar
+helm pull oci://registry-1.docker.io/mohankrishna999/kuberight --version 0.1.0-rc.19.1 --untar
 bash kuberight/profiles/install.sh --list
 bash kuberight/profiles/install.sh right playground --profile kind --profile single --profile demo --render
 ```
@@ -106,7 +117,7 @@ from Docker Hub. The repository is `oci://registry-1.docker.io/mohankrishna999/k
 ```sh
 helm upgrade --install kuberight \
   oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.18.1 \
+  --version 0.1.0-rc.19.1 \
   --namespace kuberight --create-namespace
 ```
 
@@ -153,16 +164,16 @@ Examples:
 
 ```sh
 helm pull oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.18.1 --untar
+  --version 0.1.0-rc.19.1 --untar
 
 # OpenShift: review the Route and configure namespace/network access.
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.18.1 -n kuberight --create-namespace \
+  --version 0.1.0-rc.19.1 -n kuberight --create-namespace \
   -f kuberight/profiles/openshift.yaml
 
 # Fleet-wide inventory: intentionally requests cluster-scoped read access.
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.18.1 -n kuberight --create-namespace \
+  --version 0.1.0-rc.19.1 -n kuberight --create-namespace \
   -f kuberight/profiles/cluster-wide.yaml
 ```
 
@@ -193,16 +204,16 @@ View defaults and the complete schema:
 
 ```sh
 helm show values oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.18.1
+  --version 0.1.0-rc.19.1
 helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.18.1
+  --version 0.1.0-rc.19.1
 ```
 
 Important values:
 
 | Value | Default | Notes |
 | --- | --- | --- |
-| `operationMode` | `recommend` | `observe` or `recommend`; both modes are read-only. |
+| `operationMode` | `recommend` | `observe`, `recommend` or `approval`. Only approval allows explicit Git proposals with a configured provider. No cluster writes. |
 | `rbac.scope` | `namespace` | Use `cluster` only for fleet-wide inventory. Review rendered roles. |
 | `prometheus.url` | `""` | Existing Prometheus-compatible query endpoint. HTTPS is preferred; configure the bearer-token file and CA values for protected endpoints. |
 | `prometheus.discovery` | `true` | Uses supported in-cluster monitoring discovery where available; otherwise configure `prometheus.url`. |
@@ -223,9 +234,9 @@ release. Review the rendered changes before applying them:
 
 ```sh
 helm template kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.18.1 -n kuberight -f values.yaml
+  --version 0.1.0-rc.19.1 -n kuberight -f values.yaml
 helm upgrade kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.18.1 -n kuberight -f values.yaml --wait --timeout 5m
+  --version 0.1.0-rc.19.1 -n kuberight -f values.yaml --wait --timeout 5m
 ```
 
 Helm rollback does not reverse database migrations. Confirm the target binary

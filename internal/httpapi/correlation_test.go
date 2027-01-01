@@ -559,3 +559,13 @@ func TestSignalsReportRecurringSpikes(t *testing.T) {
 		t.Fatalf("insights=%#v", insights)
 	}
 }
+
+func TestMissingSamplesOnlyOptIn(t *testing.T) {
+	api := newTestAPI(t, func(*config.Config) {}, Dependencies{Usage: &fakeUsage{}})
+	for suffix, want := range map[string]int{"": 422, "&allowEmpty=true": 200} {
+		response, b := api.do(t, http.MethodGet, "/api/v1/metrics/signals?namespace=shop&kind=Deployment&workload=checkout&container=api"+suffix, "alice", "")
+		if response.Code != want || b["signals"] != nil {
+			t.Fatal(response.Code, b)
+		}
+	}
+}

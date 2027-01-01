@@ -121,7 +121,7 @@ func (provider *KubernetesProvider) Workload(ctx context.Context, namespace, kin
 		return httpapi.WorkloadSpec{}, fmt.Errorf("fingerprint %s spec: %w", kind, errInventoryUnavailable)
 	}
 
-	spec := httpapi.WorkloadSpec{
+	spec := httpapi.WorkloadSpec{PodBudget: podSpec.Resources != nil,
 		Cluster: provider.clusterID, Namespace: namespace, Kind: kind, Name: name,
 		UID: string(identity.UID), Generation: identity.Generation, ResourceVersion: identity.ResourceVersion, SourceSpecFingerprint: specFingerprint, Replicas: replicas,
 		Containers: make([]httpapi.ContainerSpec, 0, len(podSpec.Containers)), Warnings: []string{},
@@ -145,6 +145,7 @@ func (provider *KubernetesProvider) Workload(ctx context.Context, namespace, kin
 
 func containerSpec(container corev1.Container) httpapi.ContainerSpec {
 	return httpapi.ContainerSpec{
+		StorageRequestBytes: container.Resources.Requests.StorageEphemeral().Value(), StorageLimitBytes: container.Resources.Limits.StorageEphemeral().Value(),
 		Name:               container.Name,
 		CPURequestMilli:    container.Resources.Requests.Cpu().MilliValue(),
 		CPULimitMilli:      container.Resources.Limits.Cpu().MilliValue(),

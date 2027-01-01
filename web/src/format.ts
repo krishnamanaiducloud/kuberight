@@ -77,7 +77,7 @@ const kubectlKinds: Record<string, string> = {
  */
 export function kubectlCommand(record: RecommendationRecord): string | undefined {
   const kind = record.kind ? kubectlKinds[record.kind] : undefined
-  if (!kind) return undefined
+  if (!kind || record.nativeSidecar || (record.currentCpuLimitMilli && !record.cpuLimitMilli) || (record.currentMemoryLimitBytes && !record.memoryLimitBytes)) return undefined
   const requests = `--requests=cpu=${cpuQuantity(record.cpuRequestMilli)},memory=${memoryQuantity(record.memoryRequestBytes)}`
   const limits = [
     record.cpuLimitMilli > 0 ? `cpu=${cpuQuantity(record.cpuLimitMilli)}` : '',
@@ -90,7 +90,7 @@ const apiVersions: Record<string, string> = {
   Deployment: 'apps/v1', StatefulSet: 'apps/v1', DaemonSet: 'apps/v1', ReplicaSet: 'apps/v1', Job: 'batch/v1', CronJob: 'batch/v1',
 }
 
-type PatchSource = Pick<RecommendationRecord, 'namespace' | 'kind' | 'workload' | 'container' | 'cpuRequestMilli' | 'memoryRequestBytes' | 'cpuLimitMilli' | 'memoryLimitBytes'>
+type PatchSource = Partial<Pick<RecommendationRecord,'nativeSidecar'|'currentCpuLimitMilli'|'currentMemoryLimitBytes'>> & Pick<RecommendationRecord, 'namespace' | 'kind' | 'workload' | 'container' | 'cpuRequestMilli' | 'memoryRequestBytes' | 'cpuLimitMilli' | 'memoryLimitBytes'>
 
 /**
  * Builds strategic-merge patches, one YAML document per workload, that can be
@@ -117,23 +117,33 @@ export function yamlPatch(records: PatchSource[]): string {
       `  name: ${JSON.stringify(workload)}`,
       `  namespace: ${JSON.stringify(namespace)}`,
       'spec:',
-      ...(cronJob ? ['  jobTemplate:', '    spec:', '      template:', '        spec:', '          containers:'] : ['  template:', '    spec:', '      containers:']),
+      ...(cronJob ? ['  jobTemplate:', '    spec:', '      template:', '        spec:'] : ['  template:', '    spec:']),
     ]
-    for (const container of containers) {
-      lines.push(`${indent}- name: ${JSON.stringify(container.container)}`)
-      lines.push(`${indent}  resources:`)
-      lines.push(`${indent}    requests:`)
-      lines.push(`${indent}      cpu: ${JSON.stringify(cpuQuantity(container.cpuRequestMilli))}`)
-      lines.push(`${indent}      memory: ${JSON.stringify(memoryQuantity(container.memoryRequestBytes))}`)
-      if (container.cpuLimitMilli > 0 || container.memoryLimitBytes > 0) {
-        lines.push(`${indent}    limits:`)
-        if (container.cpuLimitMilli > 0) lines.push(`${indent}      cpu: ${JSON.stringify(cpuQuantity(container.cpuLimitMilli))}`)
-        if (container.memoryLimitBytes > 0) lines.push(`${indent}      memory: ${JSON.stringify(memoryQuantity(container.memoryLimitBytes))}`)
+    for (const native of [false,true]){
+      const group=containers.filter(c=>Boolean(c.nativeSidecar)===native)
+      if(!group.length)continue
+      const prefix=indent.slice(2)
+      lines.push(prefix+(native?'initContainers:':'containers:'))
+      for(const c of group){
+        lines.push(indent+'- name: '+JSON.stringify(c.container),indent+'  resources:',indent+'    requests:')
+        const quantity=(key:string,value:number,format:(n:number)=>string)=>lines.push(indent+'      '+key+': '+(value?JSON.stringify(format(value)):'null'))
+        quantity('cpu',c.cpuRequestMilli,cpuQuantity)
+        quantity('memory',c.memoryRequestBytes,memoryQuantity)
+        if(c.cpuLimitMilli||c.memoryLimitBytes||c.currentCpuLimitMilli||c.currentMemoryLimitBytes){
+          lines.push(indent+'    limits:')
+          if(c.cpuLimitMilli||c.currentCpuLimitMilli)quantity('cpu',c.cpuLimitMilli,cpuQuantity)
+          if(c.memoryLimitBytes||c.currentMemoryLimitBytes)quantity('memory',c.memoryLimitBytes,memoryQuantity)
+        }
       }
     }
     return lines.join('\n')
   })
   return documents.join('\n---\n') + (documents.length ? '\n' : '')
+}
+
+export function rollbackPatch(r:RecommendationRecord){
+ return yamlPatch([{...r,cpuRequestMilli:r.currentCpuRequestMilli,memoryRequestBytes:r.currentMemoryRequestBytes,
+ cpuLimitMilli:r.currentCpuLimitMilli,memoryLimitBytes:r.currentMemoryLimitBytes,currentCpuLimitMilli:r.cpuLimitMilli,currentMemoryLimitBytes:r.memoryLimitBytes}])
 }
 
 /** Starts a browser download of text content. */

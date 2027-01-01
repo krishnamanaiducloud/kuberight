@@ -426,6 +426,7 @@ type ReplicaCoverage struct {
 }
 
 type Recommendation struct {
+	NativeSidecar             bool        `json:"nativeSidecar,omitempty"`
 	ID                        string      `json:"id,omitempty"`
 	Cluster                   string      `json:"cluster,omitempty"`
 	Namespace                 string      `json:"namespace"`
@@ -1198,9 +1199,30 @@ func Recommend(input Input) (Recommendation, error) {
 			warnings = append(warnings, "reduction held for "+message)
 		}
 	}
+	nativeSidecar := false
+	if input.Pod != nil && !input.skipAssessment {
+		for _, init := range input.Pod.InitContainers {
+			if init.Name == input.Container && init.Sidecar {
+				nativeSidecar = true
+			}
+		}
+		// Admission and stabilization can change the preliminary QoS calculation.
+		proposed := values.resources(input.Container)
+		finalContainers, _ := podContainers(input, &proposed)
+		qos.Recommended = podQoS(finalContainers)
+		if qos.Current != qos.Recommended {
+			limitRangeChecks = append(limitRangeChecks, Check{Name: "QoS preservation", Status: CheckFail, Detail: "Proposed changes alter pod QoS. Hold for an explicit operator decision."})
+			warnings = append(warnings, "QoS would change. Do not apply this projection automatically.")
+		}
+	}
+	if values.memoryLimit > 0 && float64(values.memoryLimit) < memoryStats.Max && !input.skipAssessment {
+		warnings = append(warnings, "High OOM risk: proposed memory limit is below the observed maximum")
+		limitRangeChecks = append(limitRangeChecks, Check{Name: "Observed memory peak", Status: CheckFail, Detail: "Memory ceiling is below the observed working-set maximum."})
+	}
 	cpuRequest, cpuLimit, memoryRequest, memoryLimit = values.cpuRequest, values.cpuLimit, values.memoryRequest, values.memoryLimit
 
 	recommendation := Recommendation{
+		NativeSidecar:             nativeSidecar,
 		Cluster:                   input.Cluster,
 		Namespace:                 input.Namespace,
 		Kind:                      input.Kind,

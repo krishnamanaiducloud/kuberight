@@ -18,7 +18,7 @@ describe('Shell without sign-in', () => {
 
   it('shows the mode and offers no sign-in of any kind', async () => {
     const fetchMock = renderShell(Promise.resolve({ ok: true, status: 200, headers: new Headers(), json: async () => ({ version: 'test', mode: 'recommend' }) }))
-    expect(await screen.findByText('Recommend mode')).toBeInTheDocument()
+    expect(await screen.findByText('Recommend only')).toBeInTheDocument()
     expect(screen.queryByText(/connect|sign in|token|unconfirmed/i)).not.toBeInTheDocument()
     expect(new Headers(fetchMock.mock.calls[0][1].headers).get('Authorization')).toBeNull()
   })

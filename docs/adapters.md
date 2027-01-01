@@ -1,5 +1,9 @@
 # Integration evidence
 
+## Sizing integrations
+
+Kubernetes discovery checks version and the advertised resize subresource. The dashboard never tests a resize by performing one. VPA targets are read per container for comparison, including Off mode. Goldilocks requires a corresponding VPA. HPA state depends on resource metrics. Missing CFS, memory, run queue, node or start time series remain unavailable. No causal traffic, latency or cloud billing claim follows from utilization alone.
+
 | Capability | Status | Scope |
 |---|---|---|
 | Kubernetes API, PostgreSQL, Prometheus | VERIFIED LIVE | WSL2 Kind inventory, SQL-backed reviews and sessions, real Prometheus queries. |

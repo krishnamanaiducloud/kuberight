@@ -26,11 +26,11 @@ export function Shell({ children }: { children: ReactNode }) {
   }
   const desktop = useMediaQuery(theme.breakpoints.up('lg'))
   const [drawerOpen, setDrawerOpen] = useState(false)
-	// KubeRight has no sign-in, so the mode is unknown only while the API is
+	// The mode is unknown while the authenticated API is
 	// starting or unreachable; keep asking until it answers.
 	const modeQuery = useQuery({
 		queryKey: ['version'],
-		queryFn: ({ signal }) => api.get<{ mode?: string }>('/api/v1/version', { signal }),
+		queryFn: ({ signal }) => api.get<{ mode?: string; scope?:string;gitWrites?:boolean }>('/api/v1/version', { signal }),
 		retry: 3,
 		refetchInterval: (query) => (query.state.data?.mode ? false : 15_000),
 		staleTime: 60_000,
@@ -43,7 +43,7 @@ export function Shell({ children }: { children: ReactNode }) {
 		? 'Recommendation generation and workload changes are disabled.'
 		: operationalMode === 'recommend'
 			? 'Read-only: KubeRight never changes workloads.'
-			: modeQuery.isError
+			: operationalMode==='approval'?'Approved changes require explicit handoff. Cluster writes disabled.': modeQuery.isError
 				? 'The KubeRight API is not answering yet. Retrying.'
 				: 'Asking the KubeRight API for its mode.'
 
@@ -107,7 +107,8 @@ export function Shell({ children }: { children: ReactNode }) {
             <Typography variant="caption" color="text.secondary">CONTROL PLANE</Typography>
             <Typography sx={{ fontWeight: 750 }}>{session?.demo ? 'Demo · modeled costs' : session?.role === 'viewer' ? 'Viewer · read only' : 'Verified signals only'}</Typography>
           </Box>
-          <Chip icon={<ShieldOutlined />} label={`${modeLabel} mode`} color="warning" variant="outlined" sx={{ display: { xs: 'none', sm: 'flex' } }} />
+          <Box sx={{maxWidth:'52%',textAlign:'right'}}><Chip size="small" icon={<ShieldOutlined />} label={operationalMode==='recommend'?'Recommend only':modeLabel+' mode'} color="warning" variant="outlined" />
+          <Typography variant="caption" sx={{display:'block',overflowWrap:'anywhere'}}>{modeQuery.data?.scope||'Visible inventory'} · no apply</Typography></Box>
         </Toolbar>
       </AppBar>
       <Box component="aside" sx={{ width: { lg: drawerWidth }, flexShrink: { lg: 0 } }}>

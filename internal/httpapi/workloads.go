@@ -18,13 +18,15 @@ var (
 
 // ContainerSpec is a container's configured resources. Zero means unset.
 type ContainerSpec struct {
-	Name               string `json:"name"`
-	CPURequestMilli    int64  `json:"cpuRequestMilli"`
-	CPULimitMilli      int64  `json:"cpuLimitMilli"`
-	MemoryRequestBytes int64  `json:"memoryRequestBytes"`
-	MemoryLimitBytes   int64  `json:"memoryLimitBytes"`
-	VPAControlsCPU     bool   `json:"vpaControlsCpu"`
-	VPAControlsMemory  bool   `json:"vpaControlsMemory"`
+	StorageRequestBytes int64  `json:"storageRequestBytes,omitempty"`
+	StorageLimitBytes   int64  `json:"storageLimitBytes,omitempty"`
+	Name                string `json:"name"`
+	CPURequestMilli     int64  `json:"cpuRequestMilli"`
+	CPULimitMilli       int64  `json:"cpuLimitMilli"`
+	MemoryRequestBytes  int64  `json:"memoryRequestBytes"`
+	MemoryLimitBytes    int64  `json:"memoryLimitBytes"`
+	VPAControlsCPU      bool   `json:"vpaControlsCpu"`
+	VPAControlsMemory   bool   `json:"vpaControlsMemory"`
 	// Runtime is a detected managed runtime, such as a JVM, whose memory use
 	// follows its own configuration.
 	Runtime *optimizer.RuntimeContext `json:"runtime,omitempty"`
@@ -32,6 +34,7 @@ type ContainerSpec struct {
 
 // WorkloadSpec is the live configuration needed to generate a recommendation.
 type WorkloadSpec struct {
+	PodBudget             bool            `json:"podBudget,omitempty"`
 	Cluster               string          `json:"cluster"`
 	Namespace             string          `json:"namespace"`
 	Kind                  string          `json:"kind"`

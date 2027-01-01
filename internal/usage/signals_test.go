@@ -53,7 +53,7 @@ func TestSignalsCombineSeriesAndClassifyEvents(t *testing.T) {
 	if signals.Throttling != nil || signals.Replicas != nil || signals.Latency == nil || len(signals.CPU.Points) != 3 {
 		t.Fatalf("series: throttling=%v replicas=%v latency=%v", signals.Throttling, signals.Replicas, signals.Latency)
 	}
-	if len(signals.Warnings) != 1 || !strings.Contains(signals.Warnings[0], "throttling") {
+	if len(signals.Warnings) != 3 || !strings.Contains(signals.Warnings[0], "throttling") || !strings.Contains(signals.Warnings[1], "throttledPeriods") || !strings.Contains(signals.Warnings[2], "throttledSeconds") || signals.Diagnostics["throttledSeconds"] != nil || signals.Diagnostics["rss"] == nil {
 		t.Fatalf("warnings=%v", signals.Warnings)
 	}
 	kinds := []string{}

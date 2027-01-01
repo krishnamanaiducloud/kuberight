@@ -115,6 +115,7 @@ func (server *apiServer) forecastStatus(w http.ResponseWriter, r *http.Request) 
 }
 
 type forecastRequestBody struct {
+	Scope     string `json:"scope,omitempty"`
 	Namespace string `json:"namespace"`
 	Kind      string `json:"kind"`
 	Workload  string `json:"workload"`
@@ -147,6 +148,12 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	}
 	if request.Resource != "cpu" && request.Resource != "memory" {
 		respondError(w, r, http.StatusBadRequest, "invalid_request", "resource must be cpu or memory")
+		return
+	}
+	switch request.Scope {
+	case "", "container", "workload", "namespace":
+	default:
+		respondError(w, r, 400, "invalid_request", "Choose container, workload or namespace scope")
 		return
 	}
 	if request.Horizon == 0 {
@@ -215,7 +222,42 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	queryWindow := usage.Window{Duration: window, Step: step, End: now.Truncate(step)}
 	attribution := "pod-name"
 	var history usage.History
-	if spec != nil && spec.MetricIdentity != nil {
+	if request.Scope == "namespace" || request.Scope == "workload" {
+		if !server.authorize(w, r, AccessAttributes{Verb: "list", Resource: "metrics-history", Namespace: subject.Namespace}) {
+			return
+		}
+		var agg usage.Series
+		if spec == nil || spec.Namespace != subject.Namespace || (server.config.InventoryNamespace != "" && server.config.InventoryNamespace != subject.Namespace) {
+			respondError(w, r, 403, "scope_unavailable", "Inventory scope could not be verified")
+			return
+		}
+		if request.Scope == "namespace" {
+			source, ok := server.usage.(namespaceSource)
+			if !ok {
+				respondError(w, r, 422, "insufficient_history", "Namespace history unavailable")
+				return
+			}
+			attribution = "namespace"
+			agg, err = source.NamespaceSeries(r.Context(), subject.Namespace, request.Resource, queryWindow)
+		} else {
+			source, ok := server.usage.(attributedUsageSource)
+			if !ok {
+				respondError(w, r, 422, "insufficient_history", "UID-attributed history unavailable")
+				return
+			}
+			attribution = "workload-envelope"
+			agg, err = workloadEnvelope(r.Context(), source, *spec, subject, queryWindow, request.Resource)
+		}
+		if errors.Is(err, usage.ErrAttributionIncomplete) || errors.Is(err, usage.ErrWindowBeforeCreation) || errors.Is(err, usage.ErrNoData) {
+			respondError(w, r, 422, "insufficient_history", "Need complete matching history for all running containers, 1–16 containers, and a positive replica count")
+			return
+		}
+		if request.Resource == "cpu" {
+			history.CPU = agg
+		} else {
+			history.Memory = agg
+		}
+	} else if spec != nil && spec.MetricIdentity != nil {
 		exact, ok := server.usage.(attributedUsageSource)
 		if !ok {
 			server.usageFailure(w, r, usage.ErrAttributionIncomplete)
@@ -272,6 +314,9 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	seriesID := ""
 	if spec != nil {
 		seriesID = forecastSeriesID(*spec, subject.Container, request.Resource)
+		if request.Scope == "workload" || request.Scope == "namespace" {
+			seriesID = forecastSeriesID(*spec, "scope:"+request.Scope, request.Resource)
+		}
 	}
 	response, err := server.forecaster.Forecast(r.Context(), forecast.Request{
 		Samples: samples, Timestamps: timestamps, Horizon: request.Horizon,
@@ -310,6 +355,12 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	warning := "Forecasts are experimental and advisory. They never change recommendations or workloads."
+	if attribution == "workload-envelope" {
+		warning += " Sum of the busiest replicas per container times current replicas. Peaks need not coincide. Startup init is excluded."
+	}
+	if attribution == "namespace" {
+		warning += " Namespace series includes all reporting containers. Inventory and scrape coverage may change."
+	}
 	if evidence.ContiguousPoints < evidence.MinimumSelectionSamples {
 		warning += " Recent uninterrupted observations are insufficient for independent model selection."
 	}
@@ -320,7 +371,7 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	diagnostics.Predictions, diagnostics.ConfidenceIntervals = nil, nil
 	respondJSON(w, http.StatusOK, map[string]any{
 		"subject": subject, "resource": request.Resource, "unit": series.Unit, "step": step.String(),
-		"history": series.Points, "historyQuality": series.Quality, "forecast": points, "evidence": evidence,
+		"outlook": outlook(series, step, spec, request), "history": series.Points, "historyQuality": series.Quality, "forecast": points, "evidence": evidence,
 		"confidenceLevel": request.ConfidenceLevel, "diagnostics": diagnostics, "experimental": true,
 		"warning":     warning,
 		"attribution": map[string]any{"mode": attribution, "complete": len(attributionIssues) == 0 && (history.ReplicaCoverage == nil || history.ReplicaCoverage.Complete), "issues": attributionIssues},

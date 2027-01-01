@@ -1,5 +1,9 @@
 # Release status
 
+## 0.1.0-rc.19.1
+
+Candidate with container-level impact and explicit approval mode. See [scope and limitations](certification.md). Distribution and signatures require independent verification of the exact release.
+
 ## Accuracy candidate
 
 App `0.1.0-rc.17` and chart `0.1.0-rc.17.1` remain under evaluation.

@@ -1,3 +1,7 @@
+# 0.1.0-rc.19.1 release checks
+
+Keep KSV-0125 visible for the Docker Hub publisher. It is a registry policy finding. Check the actual repository, both immutable digests and the pinned public key independently before trusting the release. No scanner suppression was added. Verify the timestamped release evidence for image and source results.
+
 # 0.1.0-rc.18.1 registry policy
 
 Trivy KSV-0125 (Medium) identifies the Docker Hub publisher as outside its built-in registry trust list. It remains unsuppressed. A mutable tag or compromised publisher could deliver a different executable. Verify the exact runtime digest with the independent Cosign public key and pin it under image.digest. Follow your admission policy. A clean CVE report alone does not establish registry trust.

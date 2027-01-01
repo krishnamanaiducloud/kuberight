@@ -1,6 +1,20 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  MenuItem,
+  Stack,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from '@mui/material'
 import { api, ApiError, type ForecastResponse, type Subject } from '../api'
 import { seriesColors } from '../chartColors'
 import { LineChart } from '../components/LineChart'
@@ -12,27 +26,54 @@ import { PageHeader } from './PageHeader'
 // at least as many days of Prometheus history (48 at minimum).
 const defaultHorizon = { label: '24 hours', horizon: 24, step: '1h' }
 const horizons = [
-  { label: '15 minutes', horizon: 1, step: '15m' }, { label: '30 minutes', horizon: 2, step: '15m' },
+  { label: '15 minutes', horizon: 1, step: '15m' },
+  { label: '30 minutes', horizon: 2, step: '15m' },
   { label: '1 hour', horizon: 1, step: '1h' },
-  { label: '6 hours', horizon: 6, step: '1h' }, { label: '12 hours', horizon: 12, step: '1h' },
+  { label: '6 hours', horizon: 6, step: '1h' },
+  { label: '12 hours', horizon: 12, step: '1h' },
   ...[6, 12, 24].map((hours) => ({ label: `${hours} hours (5 min steps)`, horizon: hours * 12, step: '5m' })),
-  defaultHorizon, { label: '48 hours', horizon: 48, step: '1h' },
-  { label: '72 hours', horizon: 72, step: '1h' }, { label: '7 days', horizon: 168, step: '1h' },
-  { label: '30 days', horizon: 30, step: '24h' }, { label: '90 days', horizon: 90, step: '24h' },
+  defaultHorizon,
+  { label: '48 hours', horizon: 48, step: '1h' },
+  { label: '72 hours', horizon: 72, step: '1h' },
+  { label: '7 days', horizon: 168, step: '1h' },
+  { label: '30 days', horizon: 30, step: '24h' },
+  { label: '90 days', horizon: 90, step: '24h' },
 ]
 
 export function Forecasting({ title, description }: { title: string; description: string }) {
-  const [subject, setSubject] = useState<Subject>()
+  const [subject, setSubject] = useState<Subject | undefined>(() => {
+    const q = new URLSearchParams(window.location.search)
+    const v = {
+      namespace: q.get('namespace') ?? '',
+      kind: q.get('kind') ?? '',
+      workload: q.get('workload') ?? '',
+      container: q.get('container') ?? '',
+    }
+    return Object.values(v).every(Boolean) ? v : undefined
+  })
   const [resource, setResource] = useState<'cpu' | 'memory'>('cpu')
+  const [scope, setScope] = useState('container')
   const [choice, setChoice] = useState('24 hours')
   const selected = horizons.find((item) => item.label === choice) ?? defaultHorizon
   const mutation = useMutation({
-    mutationFn: () => api.post<ForecastResponse>('/api/v1/forecasts', { ...subject, resource, horizon: selected.horizon, step: selected.step }),
+    mutationFn: () =>
+      api.post<ForecastResponse>('/api/v1/forecasts', {
+        ...subject,
+        ...(scope === 'container' ? {} : { scope }),
+        resource,
+        horizon: selected.horizon,
+        step: selected.step,
+      }),
   })
   const result = mutation.data
+  const current = result?.outlook?.current
+  const request = result?.resource === 'cpu' ? current?.cpuRequestMilli : current?.memoryRequestBytes
+  const limit = result?.resource === 'cpu' ? current?.cpuLimitMilli : current?.memoryLimitBytes
+  const upper = Math.max(...(result?.forecast.map((p) => p.upper) ?? [0]))
   const holdout = result?.diagnostics.validation?.holdout
   const format = result?.unit === 'bytes' ? formatBytes : formatMillicores
-  const forecastPoints = result?.forecast.map((point) => ({ time: Date.parse(point.timestamp), value: point.value })) ?? []
+  const forecastPoints =
+    result?.forecast.map((point) => ({ time: Date.parse(point.timestamp), value: point.value })) ?? []
   // Show recent history at three times the horizon so the forecast stays
   // legible; the full series is still sent to the model.
   const recentHistory = result?.history.slice(-Math.max(48, result.forecast.length * 3)) ?? []
@@ -48,23 +89,89 @@ export function Forecasting({ title, description }: { title: string; description
       <Card sx={{ mb: 2 }}>
         <CardContent>
           <Stack sx={{ gap: 1.5 }}>
-            <WorkloadPicker value={subject} onChange={(next) => { setSubject(next); mutation.reset() }} />
+            <TextField
+              select
+              label="Forecast scope"
+              value={scope}
+              onChange={(e) => {
+                setScope(e.target.value)
+                mutation.reset()
+              }}
+              size="small"
+            >
+              <MenuItem value="container">Container</MenuItem>
+              <MenuItem value="workload">Workload · conservative envelope</MenuItem>
+              <MenuItem value="namespace">Namespace · concurrent demand</MenuItem>
+            </TextField>
+            <Typography variant="caption">
+              Select a live container to identify the scope. Workload forecasts combine aligned container peaks at
+              current replicas. Namespace forecasts sum reporting containers. Neither changes individual sizing.
+            </Typography>
+            <WorkloadPicker
+              value={subject}
+              onChange={(next) => {
+                setSubject(next)
+                mutation.reset()
+              }}
+            />
             <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: 1.5, alignItems: { sm: 'center' } }}>
-              <ToggleButtonGroup size="small" exclusive value={resource} onChange={(_, next) => { if (next) { setResource(next); mutation.reset() } }} aria-label="Resource">
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={resource}
+                onChange={(_, next) => {
+                  if (next) {
+                    setResource(next)
+                    mutation.reset()
+                  }
+                }}
+                aria-label="Resource"
+              >
                 <ToggleButton value="cpu">CPU</ToggleButton>
                 <ToggleButton value="memory">Memory</ToggleButton>
               </ToggleButtonGroup>
-              <TextField select size="small" label="Horizon" value={choice} onChange={(event) => { setChoice(event.target.value); mutation.reset() }} sx={{ minWidth: 160 }}>
-                {horizons.map((item) => <MenuItem key={item.label} value={item.label}>{item.label}</MenuItem>)}
+              <TextField
+                select
+                size="small"
+                label="Horizon"
+                value={choice}
+                onChange={(event) => {
+                  setChoice(event.target.value)
+                  mutation.reset()
+                }}
+                sx={{ minWidth: 160 }}
+              >
+                {horizons.map((item) => (
+                  <MenuItem key={item.label} value={item.label}>
+                    {item.label}
+                  </MenuItem>
+                ))}
               </TextField>
               <Box sx={{ flexGrow: 1 }} />
-              <Button variant="contained" disabled={!subject || mutation.isPending} onClick={() => mutation.mutate()} startIcon={mutation.isPending ? <CircularProgress size={16} /> : undefined}>Forecast</Button>
+              <Button
+                variant="contained"
+                disabled={!subject || mutation.isPending}
+                onClick={() => mutation.mutate()}
+                startIcon={mutation.isPending ? <CircularProgress size={16} /> : undefined}
+              >
+                Forecast
+              </Button>
             </Stack>
           </Stack>
         </CardContent>
       </Card>
-      {mutation.error && <Alert severity="error" sx={{ mb: 2 }}>{mutation.error instanceof ApiError ? mutation.error.message : 'The forecast could not be produced.'}</Alert>}
-      {!result && !mutation.error && <Alert severity="info">Choose five-minute steps to examine shorter changes over 6, 12 or 24 hours. Hourly forecasts reach a week. Daily forecasts require at least 48 days of history. KubeRight holds out recent observations when evaluating forecasts. Forecasts are advisory and never change recommendations or workloads.</Alert>}
+      {mutation.error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {mutation.error instanceof ApiError ? mutation.error.message : 'The forecast could not be produced.'}
+        </Alert>
+      )}
+      {!result && !mutation.error && (
+        <Alert severity="info">
+          Choose five-minute steps to examine shorter changes over 6, 12 or 24 hours. Hourly forecasts reach a week.
+          Daily forecasts require at least 48 days of history. KubeRight holds out recent observations when evaluating
+          forecasts. Forecasts are advisory and never change recommendations or workloads.
+        </Alert>
+      )}
       {result && (
         <Stack sx={{ gap: 2 }}>
           <Card>
@@ -73,22 +180,76 @@ export function Forecasting({ title, description }: { title: string; description
                 <Typography variant="h6">{result.resource === 'cpu' ? 'CPU' : 'Memory'} forecast</Typography>
                 <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
                   <Chip size="small" variant="outlined" label={`Model: ${result.diagnostics.model}`} />
-                  <Chip size="small" variant="outlined" label={`Confidence ${Math.round(result.diagnostics.confidence * 100)}%`} />
-                  {result.diagnostics.fallbackUsed && <Chip size="small" variant="outlined" color="warning" label="Fallback model" />}
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={`Confidence ${Math.round(result.diagnostics.confidence * 100)}%`}
+                  />
+                  {result.diagnostics.fallbackUsed && (
+                    <Chip size="small" variant="outlined" color="warning" label="Fallback model" />
+                  )}
                 </Stack>
               </Stack>
               <Typography variant="body2" color="text.secondary" sx={{ my: 1 }}>
-                Horizon {choice} · {result.history.length} observations · {holdout?.wape == null
+                Horizon {choice} · {result.history.length} observations ·{' '}
+                {holdout?.wape == null
                   ? 'Held-out forecast error unavailable'
-                  : `Held-out WAPE ${(holdout.wape * 100).toFixed(1)}% over ${holdout.samples} observations`}.
-                {' '}Confidence describes the strength of the evidence. WAPE measures error relative to total observed usage.
+                  : `Held-out WAPE ${(holdout.wape * 100).toFixed(1)}% over ${holdout.samples} observations`}
+                . Confidence describes the strength of the evidence. WAPE measures error relative to total observed
+                usage.
               </Typography>
+              {result.outlook && (
+                <Typography variant="body2" sx={{ mb: 1 }}>
+                  {result.outlook.trend?.significant
+                    ? 'Fitted growth per day · ' + result.outlook.trend.growthPerDayPercent.toFixed(2) + '%'
+                    : 'No reliable growth estimate'}{' '}
+                  ·{' '}
+                  {result.outlook.seasonality?.detected
+                    ? 'Repeated cycle every ' +
+                      result.outlook.seasonality.periodSteps +
+                      ' steps at ' +
+                      result.step +
+                      ' per step'
+                    : 'No supported daily or weekly cycle'}
+                  .
+                </Typography>
+              )}
+              {current && (
+                <Alert
+                  sx={{ mb: 1 }}
+                  severity={(limit && upper >= limit) || (request && upper >= request) ? 'warning' : 'info'}
+                >
+                  Highest upper estimate · {format(upper)}.{' '}
+                  {request
+                    ? 'Request utilization up to ' + ((100 * upper) / request).toFixed(1) + '%.'
+                    : 'Request unset.'}{' '}
+                  {limit
+                    ? upper >= limit
+                      ? result.resource === 'cpu'
+                        ? 'CPU quota could throttle demand.'
+                        : 'Memory could reach the limit. Inspect OOM history.'
+                      : 'Upper estimate below the configured limit.'
+                    : 'No container limit.'}{' '}
+                  The interval is an estimate. Short bursts can escape sampling.
+                </Alert>
+              )}
               {result.evidence && (
-                <Alert severity={result.evidence.minimumCalibrationSamples > 0 && result.evidence.contiguousPoints >= result.evidence.minimumCalibrationSamples ? 'info' : 'warning'} sx={{ mb: 2 }}>
-                  {result.evidence.observedPoints} of {result.evidence.expectedPoints} observations present, {result.evidence.missingSlots} missing.
-                  {' '}The latest uninterrupted history has {result.evidence.contiguousPoints} observations.
-                  {' '}It can support {result.evidence.selectionFolds} selection, {result.evidence.calibrationFolds} calibration and {result.evidence.evaluationFolds} evaluation periods.
-                  {(!result.evidence.minimumCalibrationSamples || result.evidence.contiguousPoints < result.evidence.minimumCalibrationSamples) && (
+                <Alert
+                  severity={
+                    result.evidence.minimumCalibrationSamples > 0 &&
+                    result.evidence.contiguousPoints >= result.evidence.minimumCalibrationSamples
+                      ? 'info'
+                      : 'warning'
+                  }
+                  sx={{ mb: 2 }}
+                >
+                  {result.evidence.observedPoints} of {result.evidence.expectedPoints} observations present,{' '}
+                  {result.evidence.missingSlots} missing. The latest uninterrupted history has{' '}
+                  {result.evidence.contiguousPoints} observations. It can support {result.evidence.selectionFolds}{' '}
+                  selection, {result.evidence.calibrationFolds} calibration and {result.evidence.evaluationFolds}{' '}
+                  evaluation periods.
+                  {(!result.evidence.minimumCalibrationSamples ||
+                    result.evidence.contiguousPoints < result.evidence.minimumCalibrationSamples) && (
                     <Typography variant="body2">
                       The recent history cannot establish interval calibration.
                       {result.evidence.firstCalibratedScore
@@ -101,10 +262,21 @@ export function Forecasting({ title, description }: { title: string; description
               <LineChart
                 title={result.resource === 'cpu' ? 'CPU' : 'Memory'}
                 series={[
-                  { name: 'Observed', color: seriesColors[0], points: recentHistory.map((point) => ({ time: Date.parse(point.timestamp), value: point.value })) },
+                  {
+                    name: 'Observed',
+                    color: seriesColors[0],
+                    points: recentHistory.map((point) => ({ time: Date.parse(point.timestamp), value: point.value })),
+                  },
                   { name: 'Forecast', color: seriesColors[1], points: forecastSeries },
                 ]}
-                band={{ color: seriesColors[1], points: result.forecast.map((point) => ({ time: Date.parse(point.timestamp), lower: point.lower, upper: point.upper })) }}
+                band={{
+                  color: seriesColors[1],
+                  points: result.forecast.map((point) => ({
+                    time: Date.parse(point.timestamp),
+                    lower: point.lower,
+                    upper: point.upper,
+                  })),
+                }}
                 format={format}
                 height={300}
               />
@@ -115,7 +287,10 @@ export function Forecasting({ title, description }: { title: string; description
               <strong>Why a fallback was used:</strong> {result.diagnostics.fallbackReasons.join('; ')}
             </Alert>
           )}
-          <Typography variant="caption" color="text.secondary">{result.warning} Nominal interval target {Math.round(result.confidenceLevel * 100)}%. Model version {result.diagnostics.modelVersion}.</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {result.warning} Nominal interval target {Math.round(result.confidenceLevel * 100)}%. Model version{' '}
+            {result.diagnostics.modelVersion}.
+          </Typography>
         </Stack>
       )}
     </Box>

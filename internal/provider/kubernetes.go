@@ -125,6 +125,9 @@ func (provider *KubernetesProvider) List(ctx context.Context, resource string, q
 		records, warnings, err = provider.namespaces(ctx)
 	case "workloads":
 		records, warnings, err = provider.workloads(ctx, query.Namespace)
+		if err == nil {
+			records = provider.selectWorkloads(ctx, records, query)
+		}
 	case "autoscalers":
 		records, warnings, err = provider.autoscalers(ctx, query.Namespace)
 	case "diagnostics":
@@ -154,9 +157,13 @@ func (provider *KubernetesProvider) List(ctx context.Context, resource string, q
 	}
 	filtered := filterAndSort(records, query)
 	total := len(filtered)
+	var totals []httpapi.Reservation
+	if resource == "workloads" && query.InspectKind == "" {
+		totals = reservations(filtered)
+	}
 	filtered = page(filtered, query.Page, query.PageSize)
 	return httpapi.CollectionResult{
-		Items: filtered,
+		Items: filtered, Reservations: totals,
 		Total: total,
 		Status: httpapi.Availability{
 			Available: true,
@@ -251,7 +258,7 @@ func (provider *KubernetesProvider) workloads(ctx context.Context, requestedName
 		successfulSources++
 		for index := range deployments {
 			item := &deployments[index]
-			records = append(records, workloadRecord(provider.clusterID, "Deployment", item.ObjectMeta, int32Value(item.Spec.Replicas), item.Status.ReadyReplicas, item.Spec.Template.Spec.Containers, item.Spec))
+			records = append(records, workloadRecord(provider.clusterID, "Deployment", item.ObjectMeta, int32Value(item.Spec.Replicas), item.Status.ReadyReplicas, item.Spec.Template.Spec, item.Spec))
 		}
 	}
 	statefulSets, err := listAll(ctx, func(ctx context.Context, options metav1.ListOptions) ([]appsv1.StatefulSet, string, error) {
@@ -267,7 +274,7 @@ func (provider *KubernetesProvider) workloads(ctx context.Context, requestedName
 		successfulSources++
 		for index := range statefulSets {
 			item := &statefulSets[index]
-			records = append(records, workloadRecord(provider.clusterID, "StatefulSet", item.ObjectMeta, int32Value(item.Spec.Replicas), item.Status.ReadyReplicas, item.Spec.Template.Spec.Containers, item.Spec))
+			records = append(records, workloadRecord(provider.clusterID, "StatefulSet", item.ObjectMeta, int32Value(item.Spec.Replicas), item.Status.ReadyReplicas, item.Spec.Template.Spec, item.Spec))
 		}
 	}
 	daemonSets, err := listAll(ctx, func(ctx context.Context, options metav1.ListOptions) ([]appsv1.DaemonSet, string, error) {
@@ -283,7 +290,7 @@ func (provider *KubernetesProvider) workloads(ctx context.Context, requestedName
 		successfulSources++
 		for index := range daemonSets {
 			item := &daemonSets[index]
-			records = append(records, workloadRecord(provider.clusterID, "DaemonSet", item.ObjectMeta, item.Status.DesiredNumberScheduled, item.Status.NumberReady, item.Spec.Template.Spec.Containers, item.Spec))
+			records = append(records, workloadRecord(provider.clusterID, "DaemonSet", item.ObjectMeta, item.Status.DesiredNumberScheduled, item.Status.NumberReady, item.Spec.Template.Spec, item.Spec))
 		}
 	}
 	replicaSets, err := listAll(ctx, func(ctx context.Context, options metav1.ListOptions) ([]appsv1.ReplicaSet, string, error) {
@@ -302,7 +309,7 @@ func (provider *KubernetesProvider) workloads(ctx context.Context, requestedName
 			if ownedByController(item.OwnerReferences) {
 				continue
 			}
-			records = append(records, workloadRecord(provider.clusterID, "ReplicaSet", item.ObjectMeta, int32Value(item.Spec.Replicas), item.Status.ReadyReplicas, item.Spec.Template.Spec.Containers, item.Spec))
+			records = append(records, workloadRecord(provider.clusterID, "ReplicaSet", item.ObjectMeta, int32Value(item.Spec.Replicas), item.Status.ReadyReplicas, item.Spec.Template.Spec, item.Spec))
 		}
 	}
 	jobs, err := listAll(ctx, func(ctx context.Context, options metav1.ListOptions) ([]batchv1.Job, string, error) {
@@ -318,7 +325,11 @@ func (provider *KubernetesProvider) workloads(ctx context.Context, requestedName
 		successfulSources++
 		for index := range jobs {
 			item := &jobs[index]
-			records = append(records, workloadRecord(provider.clusterID, "Job", item.ObjectMeta, int32Value(item.Spec.Parallelism), item.Status.Active, item.Spec.Template.Spec.Containers, item.Spec))
+			r := workloadRecord(provider.clusterID, "Job", item.ObjectMeta, int32Value(item.Spec.Parallelism), item.Status.Active, item.Spec.Template.Spec, item.Spec)
+			if item.Status.StartTime != nil && item.Status.CompletionTime != nil {
+				r["durationSeconds"] = item.Status.CompletionTime.Sub(item.Status.StartTime.Time).Seconds()
+			}
+			records = append(records, r)
 		}
 	}
 	cronJobs, err := listAll(ctx, func(ctx context.Context, options metav1.ListOptions) ([]batchv1.CronJob, string, error) {
@@ -334,7 +345,7 @@ func (provider *KubernetesProvider) workloads(ctx context.Context, requestedName
 		successfulSources++
 		for index := range cronJobs {
 			item := &cronJobs[index]
-			record := workloadRecord(provider.clusterID, "CronJob", item.ObjectMeta, int32Value(item.Spec.JobTemplate.Spec.Parallelism), int32(len(item.Status.Active)), item.Spec.JobTemplate.Spec.Template.Spec.Containers, item.Spec)
+			record := workloadRecord(provider.clusterID, "CronJob", item.ObjectMeta, int32Value(item.Spec.JobTemplate.Spec.Parallelism), int32(len(item.Status.Active)), item.Spec.JobTemplate.Spec.Template.Spec, item.Spec)
 			record["schedule"] = item.Spec.Schedule
 			records = append(records, record)
 		}
@@ -345,7 +356,8 @@ func (provider *KubernetesProvider) workloads(ctx context.Context, requestedName
 	return records, warnings, nil
 }
 
-func workloadRecord(clusterID, kind string, identity metav1.ObjectMeta, desired, ready int32, containers []corev1.Container, sourceSpec any) map[string]any {
+func workloadRecord(clusterID, kind string, identity metav1.ObjectMeta, desired, ready int32, pod corev1.PodSpec, sourceSpec any) map[string]any {
+	containers := pod.Containers
 	cpuRequests, cpuLimits, memoryRequests, memoryLimits := int64(0), int64(0), int64(0), int64(0)
 	containerRecords := make([]map[string]any, 0, len(containers))
 	for _, container := range containers {
@@ -358,7 +370,7 @@ func workloadRecord(clusterID, kind string, identity metav1.ObjectMeta, desired,
 		cpuLimits += limitCPU
 		memoryLimits += limitMemory
 		containerRecords = append(containerRecords, map[string]any{
-			"name": container.Name, "cpuRequestMilli": requestCPU, "cpuLimitMilli": limitCPU,
+			"storageRequestBytes": container.Resources.Requests.StorageEphemeral().Value(), "storageLimitBytes": container.Resources.Limits.StorageEphemeral().Value(), "name": container.Name, "cpuRequestMilli": requestCPU, "cpuLimitMilli": limitCPU,
 			"memoryRequestBytes": requestMemory, "memoryLimitBytes": limitMemory,
 		})
 	}
@@ -370,6 +382,7 @@ func workloadRecord(clusterID, kind string, identity metav1.ObjectMeta, desired,
 		"cpuLimitMilli": cpuLimits, "memoryRequestBytes": memoryRequests,
 		"memoryLimitBytes": memoryLimits, "containers": containerRecords,
 	}
+	addScheduling(record, pod, identity.Labels)
 	if fingerprint, err := fingerprintWorkloadSpec(sourceSpec); err == nil {
 		record["sourceSpecFingerprint"] = fingerprint
 	}
@@ -427,13 +440,17 @@ func (provider *KubernetesProvider) autoscalers(ctx context.Context, requestedNa
 		}
 		successfulSources++
 		for _, item := range items {
-			targetKind, _, _ := unstructuredNestedString(item.Object, "spec", "scaleTargetRef", "kind")
-			targetName, _, _ := unstructuredNestedString(item.Object, "spec", "scaleTargetRef", "name")
+			ref := "scaleTargetRef"
+			if candidate.kind == "VerticalPodAutoscaler" {
+				ref = "targetRef"
+			}
+			targetKind, _, _ := unstructuredNestedString(item.Object, "spec", ref, "kind")
+			targetName, _, _ := unstructuredNestedString(item.Object, "spec", ref, "name")
 			records = append(records, map[string]any{
 				"id":        item.GetNamespace() + "/" + candidate.kind + "/" + item.GetName(),
 				"namespace": item.GetNamespace(), "kind": candidate.kind, "name": item.GetName(),
 				"targetKind": targetKind, "targetName": targetName, "status": "detected",
-				"warning": autoscalerWarning(candidate.kind),
+				"warning": autoscalerWarning(candidate.kind), "targets": vpaTargets(item),
 			})
 		}
 	}

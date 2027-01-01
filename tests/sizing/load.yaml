@@ -1,0 +1,161 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sizing-load
+  labels:
+    team: demo-checkout
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sizing-load
+  template:
+    metadata:
+      labels:
+        app: sizing-load
+        team: demo-checkout
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: python-steady
+        image: python@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+        imagePullPolicy: IfNotPresent
+        command:
+        - python3
+        - -B
+        - -c
+        - "import time\ns=bytearray(36*1024*1024)\nfor i in range(36000):\n sum(range(50000))\n\
+          \ time.sleep(0.1)\ntime.sleep(80000)"
+        resources:
+          requests:
+            cpu: 20m
+            memory: 16Mi
+            ephemeral-storage: 4Mi
+          limits:
+            cpu: 100m
+            memory: 64Mi
+            ephemeral-storage: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      - name: burst
+        image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+        imagePullPolicy: IfNotPresent
+        command:
+        - /bin/sh
+        - -c
+        - for i in $(seq 1 90); do timeout 5 sh -c "while :; do :; done" || :; sleep
+          10; done; sleep 86400
+        resources:
+          requests:
+            cpu: 20m
+            memory: 16Mi
+            ephemeral-storage: 4Mi
+          limits:
+            cpu: 50m
+            memory: 32Mi
+            ephemeral-storage: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      - name: jvm-like
+        image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+        imagePullPolicy: IfNotPresent
+        command:
+        - /bin/sh
+        - -c
+        - timeout 65 sh -c "while :; do :; done" || :; sleep 86400
+        resources:
+          requests:
+            cpu: 20m
+            memory: 16Mi
+            ephemeral-storage: 4Mi
+          limits:
+            cpu: 120m
+            memory: 64Mi
+            ephemeral-storage: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      initContainers:
+      - name: startup
+        image: python@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+        imagePullPolicy: IfNotPresent
+        command:
+        - /bin/sh
+        - -c
+        - 'timeout 45 sh -c "while :; do :; done" || :'
+        resources:
+          requests:
+            cpu: 275m
+            memory: 16Mi
+            ephemeral-storage: 4Mi
+          limits:
+            cpu: 300m
+            memory: 64Mi
+            ephemeral-storage: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sizing-peak
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: sizing-batch
+        team: demo-checkout
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: batch
+        image: python@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+        imagePullPolicy: IfNotPresent
+        command:
+        - /bin/sh
+        - -c
+        - 'timeout 70 sh -c "while :; do :; done" || :'
+        resources:
+          requests:
+            cpu: 20m
+            memory: 16Mi
+            ephemeral-storage: 4Mi
+          limits:
+            cpu: 80m
+            memory: 32Mi
+            ephemeral-storage: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      restartPolicy: Never

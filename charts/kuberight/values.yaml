@@ -31,6 +31,7 @@ platform:
 
 # observe: inventory and analysis only. recommend: also stores
 # recommendations and reviews. KubeRight never changes workloads in either.
+# approval also permits explicitly requested GitOps pull requests after approval.
 operationMode: recommend
 
 # Default anonymous access is read-only. Use a dedicated namespace for demo.

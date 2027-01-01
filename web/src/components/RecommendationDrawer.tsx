@@ -8,7 +8,7 @@ import {
 import CloseIcon from '@mui/icons-material/Close'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import { api, ApiError, type RecommendationRecord } from '../api'
-import { formatBytes, formatDate, formatMillicores, kubectlCommand, yamlPatch } from '../format'
+import { formatBytes, formatDate, formatMillicores, kubectlCommand, yamlPatch, rollbackPatch } from '../format'
 import { ResourceTable } from './ResourceTable'
 import { BacktestTable, CpuBehaviorChips, TrendChips } from './Backtest'
 import { CandidatesTable } from './Candidates'
@@ -63,16 +63,17 @@ function ReviewPanel({ record }: { record: RecommendationRecord }) {
 
 function ApplyCommand({ record }: { record: RecommendationRecord }) {
   const command = kubectlCommand(record)
-  const [format, setFormat] = useState<'kubectl' | 'yaml'>('kubectl')
+  const [format, setFormat] = useState<'kubectl' | 'yaml' | 'rollback'>(command?'kubectl':'yaml')
   const [copied, setCopied] = useState(false)
-  if (!command) return null
-  const content = format === 'kubectl' ? command : yamlPatch([record])
+  if (!yamlPatch([record])) return <Alert severity="info">A supported workload kind is required for a patch.</Alert>
+  const content = format === 'kubectl' && command ? command : format==='rollback'?rollbackPatch(record):yamlPatch([record])
   return (
     <Box>
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
-        <Typography variant="subtitle2">Apply through your change process</Typography>
+        <Typography variant="subtitle2">Review before changing the deployment</Typography>
         <ToggleButtonGroup size="small" exclusive value={format} onChange={(_, next) => { if (next) { setFormat(next); setCopied(false) } }} aria-label="Change format">
-          <ToggleButton value="kubectl">kubectl</ToggleButton>
+          {command&&<ToggleButton value="kubectl">kubectl</ToggleButton>}
+          <ToggleButton value="rollback">Rollback YAML</ToggleButton>
           <ToggleButton value="yaml">YAML patch</ToggleButton>
         </ToggleButtonGroup>
       </Stack>
@@ -183,11 +184,12 @@ export function RecommendationDrawer({ id, onClose }: { id: string | undefined; 
                 </Typography>
                 {record.reviewComment && <Typography variant="body2" color="text.secondary">“{record.reviewComment}”</Typography>}
                 {record.reviewStatus === 'approved' && <PullRequestAction record={record} />}
-                {record.reviewStatus === 'approved' && <ApplyCommand record={record} />}
+
               </Stack>
             )}
           </Stack>
         )}
+        {record && record.reviewStatus!=='rejected'&&<ApplyCommand key={record.id} record={record}/>}
       </Box>
     </Drawer>
   )
@@ -202,6 +204,9 @@ function PullRequestAction({ record }: { record: RecommendationRecord }) {
     mutationFn: () => api.post<PullRequestResult>(`/api/v1/recommendations/${encodeURIComponent(record.id)}/pull-request`, {}),
   })
   const result = mutation.data
+  const mode=useQueryClient().getQueryData<{mode?:string;gitWrites?:boolean}>(['version'])
+  const session=useContext(SessionContext)
+  if(record.nativeSidecar||mode?.mode!=='approval'||!mode.gitWrites||session?.role!=='admin')return <Alert severity="info">{record.nativeSidecar?'Native sidecars require review of the initContainers patch.':'Opening a Git pull request requires approval mode, a configured provider and administrator access. No repository was changed.'}</Alert>
   return (
     <Stack sx={{ gap: 1 }}>
       <Stack direction="row" sx={{ gap: 1, alignItems: 'center' }}>

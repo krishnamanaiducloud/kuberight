@@ -35,10 +35,18 @@ type Availability struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
+type Reservation struct {
+	Scope  string  `json:"scope"`
+	Name   string  `json:"name"`
+	CPU    float64 `json:"cpuMilli"`
+	Memory float64 `json:"memoryBytes"`
+	Pods   int64   `json:"pods"`
+}
 type CollectionResult struct {
-	Items  any
-	Total  int
-	Status Availability
+	Reservations []Reservation
+	Items        any
+	Total        int
+	Status       Availability
 }
 
 type CollectionProvider interface {
@@ -47,13 +55,16 @@ type CollectionProvider interface {
 }
 
 type CollectionQuery struct {
-	Page      int
-	PageSize  int
-	Namespace string
-	Cluster   string
-	Filter    string
-	Sort      string
-	Order     string
+	IncludeNodes bool
+	InspectKind  string
+	Shape        string
+	Page         int
+	PageSize     int
+	Namespace    string
+	Cluster      string
+	Filter       string
+	Sort         string
+	Order        string
 }
 
 // UsageSource reads container usage history, normally from Prometheus.
@@ -479,8 +490,8 @@ func (server *apiServer) version(w http.ResponseWriter, r *http.Request) {
 	if !server.authorize(w, r, AccessAttributes{Verb: "get", Resource: "version"}) {
 		return
 	}
-	respondJSON(w, http.StatusOK, map[string]string{
-		"version": Version, "commit": Commit, "buildDate": BuildDate, "mode": server.config.OperationMode,
+	respondJSON(w, http.StatusOK, map[string]any{
+		"version": Version, "commit": Commit, "buildDate": BuildDate, "mode": server.config.OperationMode, "gitWrites": !server.demo && server.config.OperationMode == config.ModeApproval && server.gitops != nil, "scope": server.config.InventoryNamespace,
 	})
 }
 
@@ -530,7 +541,7 @@ func (server *apiServer) collection(w http.ResponseWriter, r *http.Request, reso
 		return
 	}
 	query := CollectionQuery{
-		Page: page, PageSize: pageSize, Namespace: r.URL.Query().Get("namespace"), Cluster: r.URL.Query().Get("cluster"),
+		InspectKind: r.URL.Query().Get("inspectKind"), Shape: r.URL.Query().Get("shape"), Page: page, PageSize: pageSize, Namespace: r.URL.Query().Get("namespace"), Cluster: r.URL.Query().Get("cluster"),
 		Filter: r.URL.Query().Get("filter"), Sort: r.URL.Query().Get("sort"), Order: r.URL.Query().Get("order"),
 	}
 	if query.Order != "" && query.Order != "asc" && query.Order != "desc" {
@@ -547,14 +558,28 @@ func (server *apiServer) collection(w http.ResponseWriter, r *http.Request, reso
 		})
 		return
 	}
+	if resource == "workloads" && query.InspectKind != "" && query.Namespace != "" && server.config.InventoryNamespace == "" {
+		query.IncludeNodes = server.allowed(r, AccessAttributes{Verb: "list", Resource: "clusters"}) && server.allowed(r, AccessAttributes{Verb: "list", Resource: "workloads"})
+	}
 	result, err := server.provider.List(r.Context(), resource, query)
 	if err != nil {
 		server.logger.Error("data provider request failed", "request_id", requestIDFromContext(r.Context()), "resource", resource, "error", err)
 		respondError(w, r, http.StatusServiceUnavailable, "dependency_unavailable", "the data provider is unavailable")
 		return
 	}
+	if rows, ok := result.Items.([]map[string]any); ok && resource == "workloads" && query.InspectKind != "" && query.Namespace != "" && len(rows) == 1 {
+		if src, ok := server.usage.(interface {
+			NodeDemand(context.Context) map[string]map[string]float64
+		}); ok && query.IncludeNodes && rows[0]["nodes"] != nil && server.allowed(r, AccessAttributes{Verb: "list", Resource: "metrics-history"}) {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			rows[0]["nodeDemand"] = src.NodeDemand(ctx)
+			cancel()
+		}
+		prices := server.pricer.Prices(r.Context(), query.Namespace)
+		rows[0]["rates"] = map[string]any{"cpu": prices.CPUCoreHour, "memory": prices.MemoryGiBHour, "currency": server.config.CostCurrency, "hours": server.modelHours(), "source": prices.Source}
+	}
 	respondJSON(w, http.StatusOK, map[string]any{
-		"items": result.Items, "pagination": map[string]int{"page": page, "pageSize": pageSize, "total": result.Total}, "status": result.Status,
+		"items": result.Items, "pagination": map[string]int{"page": page, "pageSize": pageSize, "total": result.Total}, "status": result.Status, "reservations": result.Reservations,
 	})
 }
 

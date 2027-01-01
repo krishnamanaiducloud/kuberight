@@ -16,7 +16,7 @@
 | `image.digest` | `""` | Preferred immutable `sha256:...` digest; takes precedence over tag. |
 | `image.pullPolicy` | `IfNotPresent` | Kubernetes pull policy. |
 | `imagePullSecrets` | `[]` | Additional primary-image pull secrets. |
-| `operationMode` | `recommend` | `observe` or `recommend`. The chart rejects `apply` because no mutating provider exists. |
+| `operationMode` | `recommend` | `observe`, `recommend` or `approval`. Only approval allows explicit Git proposals with a configured provider. No cluster writes. |
 | `inventory.enabled` | `true` | Connect to the local in-cluster Kubernetes API. |
 | `inventory.clusterID` | `""` | Stable inventory identity; empty uses the release fullname. |
 | `inventory.qps`, `inventory.burst` | `50`, `100` | client-go rate limits for the Kubernetes API client. |

@@ -2,8 +2,8 @@ apiVersion: v2
 name: kuberight
 description: Kubernetes-native resource recommendation platform
 type: application
-version: 0.1.0-rc.18.1
-appVersion: "0.1.0-rc.18.1"
+version: 0.1.0-rc.19.1
+appVersion: "0.1.0-rc.19.1"
 kubeVersion: ">=1.35.0-0"
 home: https://github.com/krishnamanaiducloud/kuberight
 sources:
@@ -27,11 +27,11 @@ annotations:
       url: https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md
   artifacthub.io/images: |
     - name: kuberight
-      image: docker.io/mohankrishna999/kuberight-runtime:0.1.0-rc.18.1
+      image: docker.io/mohankrishna999/kuberight-runtime:0.1.0-rc.19.1
   artifacthub.io/changes: |
     - kind: added
-      description: Add shared browser sessions, role gates and optional OIDC with PostgreSQL.
+      description: Show container evidence, effective scheduling, scoped forecasts and what-if costs.
     - kind: changed
-      description: Configure model hours and review rate assumptions in Savings.
+      description: Require approval mode for explicit Git proposals and keep cluster access read-only.
     - kind: fixed
-      description: Drain terminating replicas and validate pricing and installation profiles.
+      description: Account for ordered native sidecars, VPA targets, absent samples and rollback limits.

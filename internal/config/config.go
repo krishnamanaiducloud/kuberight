@@ -15,6 +15,7 @@ import (
 const (
 	ModeObserve   = "observe"
 	ModeRecommend = "recommend"
+	ModeApproval  = "approval"
 )
 
 // Config contains the security- and reliability-relevant API server settings.
@@ -312,9 +313,9 @@ func (c Config) Validate() error {
 		return errors.New("KUBERIGHT_DEFAULT_SCAN_INTERVAL must be 0 or at least 5m")
 	}
 	switch c.OperationMode {
-	case ModeObserve, ModeRecommend:
+	case ModeObserve, ModeRecommend, ModeApproval:
 	default:
-		return errors.New("KUBERIGHT_OPERATION_MODE must be observe or recommend")
+		return errors.New("KUBERIGHT_OPERATION_MODE must be observe, recommend or approval")
 	}
 	if c.MaxBodyBytes < 1024 || c.MaxBodyBytes > 16<<20 {
 		return errors.New("maximum request body size must be between 1 KiB and 16 MiB")

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { vi } from 'vitest'
+import { SessionContext } from '../session'
 import { RecommendationDrawer } from './RecommendationDrawer'
 
 const record = {
@@ -26,7 +27,8 @@ function respond(body: unknown, status = 200) {
 
 function renderDrawer() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={client}><RecommendationDrawer id={record.id} onClose={() => {}} /></QueryClientProvider>)
+  client.setQueryData(['version'],{mode:'approval',gitWrites:true})
+  return render(<QueryClientProvider client={client}><SessionContext.Provider value={{role:'admin',user:'reviewer',protected:false,demo:false,local:true,sso:false}}><RecommendationDrawer id={record.id} onClose={()=>{}}/></SessionContext.Provider></QueryClientProvider>)
 }
 
 describe('RecommendationDrawer', () => {

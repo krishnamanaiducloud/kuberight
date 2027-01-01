@@ -1,5 +1,9 @@
 # Operations runbook
 
+## Container review during an upgrade
+
+Back up PostgreSQL and save the installed values and chart digest. Compare workloads before and after rollout. Retain the previous values and review the default Git write restriction. Confirm the mode banner, namespace scope, pod identities, price sources, startup samples, workload totals and server resize discovery. Test one authorized export. A missing CPU target on the HPA warrants a metrics API check. Avoid changing requests while the scaling denominator is unclear. For a database outage expect protected operations to fail closed. Restore connectivity to the same database, check readiness, session continuity and record counts, then resume reviews. Use the rollback procedure below on regression.
+
 Default access is private and read-only. Enable PostgreSQL, native TLS and the protected identity profile for authenticated decisions. See [the identity guide](identity.md).
 
 ## First response

@@ -76,12 +76,13 @@ var (
 // PodIdentity is immutable Kubernetes identity and lifecycle information for
 // one live pod controlled by a workload.
 type PodIdentity struct {
-	Name       string     `json:"name"`
-	UID        string     `json:"uid"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	DeletedAt  *time.Time `json:"deletedAt,omitempty"`
-	Phase      string     `json:"phase,omitempty"`
-	Containers []string   `json:"containers,omitempty"`
+	Snapshot   *PodSnapshot `json:"-"`
+	Name       string       `json:"name"`
+	UID        string       `json:"uid"`
+	CreatedAt  time.Time    `json:"createdAt"`
+	DeletedAt  *time.Time   `json:"deletedAt,omitempty"`
+	Phase      string       `json:"phase,omitempty"`
+	Containers []string     `json:"containers,omitempty"`
 	// Resources are the requests and limits in the pod's own spec, by
 	// container. They can differ from the workload template: a pod keeps
 	// the values it was created with until it is recreated or resized in

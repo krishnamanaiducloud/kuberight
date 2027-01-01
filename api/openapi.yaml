@@ -1118,6 +1118,10 @@ paths:
         shared timestamps; and plain-language findings. Optional series are
         omitted when their metrics are absent.
       parameters:
+        - name: allowEmpty
+          in: query
+          description: Return unavailable status with HTTP 200 instead of 422 for missing usage only.
+          schema: {type: boolean, default: false}
         - $ref: "#/components/parameters/SubjectNamespace"
         - $ref: "#/components/parameters/SubjectKind"
         - $ref: "#/components/parameters/SubjectWorkload"
@@ -3606,6 +3610,7 @@ components:
       additionalProperties: false
       required: [namespace, kind, workload, container, resource]
       properties:
+        scope: { type: string, enum: [container, workload, namespace], default: container }
         namespace: { type: string, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$', maxLength: 63 }
         kind:
           $ref: "#/components/schemas/WorkloadKind"

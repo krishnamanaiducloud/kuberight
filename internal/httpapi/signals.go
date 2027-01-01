@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -158,6 +159,10 @@ func (server *apiServer) signals(w http.ResponseWriter, r *http.Request) {
 	}
 	signals, err := server.usage.Signals(r.Context(), subject, span.window(), usage.LatencyTemplate(server.config.LatencyQuery))
 	if err != nil {
+		if errors.Is(err, usage.ErrNoData) && r.URL.Query().Get("allowEmpty") == "true" {
+			respondJSON(w, http.StatusOK, map[string]any{"status": Availability{Available: false, Source: "prometheus", Reason: "No samples for this container in the selected window. A short startup may finish between scrapes. Keep the configured resources. Missing samples do not mean zero usage."}})
+			return
+		}
 		server.usageFailure(w, r, err)
 		return
 	}
@@ -166,6 +171,13 @@ func (server *apiServer) signals(w http.ResponseWriter, r *http.Request) {
 		if spec, specErr := resolver.Workload(r.Context(), subject.Namespace, subject.Kind, subject.Workload); specErr == nil {
 			if container, found := spec.Container(subject.Container); found {
 				current = &container
+			} else {
+				for _, init := range spec.InitContainers {
+					if init.Name == subject.Container {
+						v := init.ContainerSpec
+						current = &v
+					}
+				}
 			}
 		}
 	}

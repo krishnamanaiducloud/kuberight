@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kuberight/kuberight/internal/config"
 	"github.com/kuberight/kuberight/internal/gitops"
 	"github.com/kuberight/kuberight/internal/repository"
 )
@@ -42,6 +43,14 @@ func (server *apiServer) openPullRequest(w http.ResponseWriter, r *http.Request)
 	}
 	if server.gitops == nil {
 		respondError(w, r, http.StatusServiceUnavailable, "gitops_not_configured", "pull requests are not configured; set gitops.provider and a token")
+		return
+	}
+	if server.demo || server.config.OperationMode != config.ModeApproval {
+		respondError(w, r, http.StatusForbidden, "operation_disabled", "Git writes require non-demo approval mode and an explicit pull request")
+		return
+	}
+	if record.NativeSidecar {
+		respondError(w, r, http.StatusConflict, "unsupported_target", "Use the initContainers patch for native sidecars")
 		return
 	}
 	if record.ReviewStatus != repository.ReviewApproved {
@@ -188,6 +197,9 @@ func pullRequestBody(record repository.RecommendationRecord, requester string) s
 
 // gitOpsStatus reports how approved recommendations reach Git.
 func (server *apiServer) gitOpsStatus() dependencyStatus {
+	if server.demo || server.config.OperationMode != config.ModeApproval {
+		return dependencyStatus{Name: "GitOps", Configured: server.gitops != nil, Healthy: true, Detail: "Export for review only. Git writes require non-demo approval mode."}
+	}
 	if server.gitops == nil {
 		return dependencyStatus{Name: "GitOps", Configured: true, Healthy: true, Detail: "export approved recommendations as strategic-merge patches for Argo CD, Flux, or kubectl; set gitops.provider to open pull requests"}
 	}

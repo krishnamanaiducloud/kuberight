@@ -1,5 +1,9 @@
 # Identity and safe access
 
+## Write boundaries
+
+Review records and exports require the appropriate application role. A pull request additionally requires non-demo approval mode, an explicit request, approved evidence and a configured provider. Local administrators still lack Kubernetes write verbs. Never grant pods/resize merely to show API discovery.
+
 Default access is anonymous read-only over a private Service. The viewer can also calculate a forecast or resolve a policy. The explicit demo profile permits anonymous decisions. Never enable it on a shared or Internet-facing installation. No role grants workload write RBAC. Keep unauthenticated health probes and metrics on a private network.
 
 ## Configure sign-in

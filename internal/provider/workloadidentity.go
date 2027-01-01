@@ -70,7 +70,8 @@ func podIdentity(pod corev1.Pod) usage.PodIdentity {
 		deletedAt = copy
 	}
 	identity := usage.PodIdentity{
-		Name: pod.Name, UID: string(pod.UID), CreatedAt: pod.CreationTimestamp.Time.UTC(), Phase: string(pod.Status.Phase), Containers: containers,
+		Snapshot: podSnapshot(pod),
+		Name:     pod.Name, UID: string(pod.UID), CreatedAt: pod.CreationTimestamp.Time.UTC(), Phase: string(pod.Status.Phase), Containers: containers,
 		Resources: resources, Resizing: resizing, Ready: ready, Restarted: restarted,
 	}
 	if deletedAt != nil {

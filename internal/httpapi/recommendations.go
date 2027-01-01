@@ -321,6 +321,10 @@ func (server *apiServer) resolveWorkload(w http.ResponseWriter, r *http.Request,
 		respondError(w, r, http.StatusServiceUnavailable, "dependency_unavailable", "the Kubernetes inventory is unavailable")
 		return WorkloadSpec{}, ContainerSpec{}, false
 	}
+	if spec.PodBudget {
+		respondError(w, r, http.StatusUnprocessableEntity, "pod_level_budget", "Review the pod-level resource budget before sizing individual containers")
+		return WorkloadSpec{}, ContainerSpec{}, false
+	}
 	container, found := spec.Container(subject.Container)
 	if !found && spec.IsInitContainer(subject.Container) {
 		respondError(w, r, http.StatusUnprocessableEntity, "unsupported_container", "unsupported: init containers run to completion before the application starts, so their brief usage history cannot be sized safely; native sidecars (restartPolicy Always) are supported")
