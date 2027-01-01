@@ -366,6 +366,9 @@ type realizedSavingsAvailability struct {
 }
 
 type savingsSummary struct {
+	Hours                           int     `json:"hoursPerMonth"`
+	CPUPrice                        float64 `json:"cpuCoreHour"`
+	MemoryPrice                     float64 `json:"memoryGiBHour"`
 	TheoreticalMonthlyChange        float64 `json:"theoreticalMonthlyChange"`
 	RecommendedMonthlyChange        float64 `json:"recommendedMonthlyChange"`
 	ApprovedMonthlyChange           float64 `json:"approvedMonthlyChange"`
@@ -394,17 +397,17 @@ func roundMilli(value float64) float64 { return math.Round(value*1000) / 1000 }
 // false when no CPU and memory price is known, so callers report the cost as
 // unavailable instead of zero.
 func (server *apiServer) monthlyCost(ctx context.Context, namespace string, cpuMilli, memoryBytes int64, replicas int32) (cost float64, source string, ok bool) {
-	return allocationCost(server.pricer.Prices(ctx, namespace), cpuMilli, memoryBytes, replicas)
+	return server.allocationCost(server.pricer.Prices(ctx, namespace), cpuMilli, memoryBytes, replicas)
 }
 
 // Always compare allocations using the same price snapshot. An OpenCost
 // refresh or fallback between two lookups would distort the difference.
-func allocationCost(prices pricing.Prices, cpuMilli, memoryBytes int64, replicas int32) (float64, string, bool) {
+func (server *apiServer) allocationCost(prices pricing.Prices, cpuMilli, memoryBytes int64, replicas int32) (float64, string, bool) {
 	if !prices.Complete() || replicas <= 0 {
 		return 0, prices.Source, false
 	}
 	perReplica := float64(cpuMilli)/1000*prices.CPUCoreHour + float64(memoryBytes)/bytesPerGiB*prices.MemoryGiBHour
-	return perReplica * float64(replicas) * hoursPerMonth, prices.Source, true
+	return perReplica * float64(replicas) * server.modelHours(), prices.Source, true
 }
 
 // unpricedReason explains why a cost could not be calculated.
@@ -430,6 +433,7 @@ const (
 // are intentionally unavailable without billing allocation and a counterfactual.
 func (server *apiServer) computeSavings(ctx context.Context, namespace, filter string) ([]savingsItem, savingsSummary, error) {
 	summary := savingsSummary{
+		Hours: int(server.modelHours()), CPUPrice: server.config.CostCPUCoreHour, MemoryPrice: server.config.CostMemoryGiBHour,
 		Currency: server.config.CostCurrency,
 		Basis:    server.savingsBasis(),
 		Realized: realizedSavingsAvailability{
@@ -472,8 +476,8 @@ func (server *apiServer) computeSavings(ctx context.Context, namespace, filter s
 				VerificationStatus: "not_checked", Currency: server.config.CostCurrency, CreatedAt: record.CreatedAt,
 			}
 			rates := server.pricer.Prices(ctx, record.Namespace)
-			currentCost, source, priced := allocationCost(rates, record.CurrentCPURequestMilli, record.CurrentMemoryRequestBytes, record.Replicas)
-			recommendedCost, _, _ := allocationCost(rates, record.CPURequestMilli, record.MemoryRequestBytes, record.Replicas)
+			currentCost, source, priced := server.allocationCost(rates, record.CurrentCPURequestMilli, record.CurrentMemoryRequestBytes, record.Replicas)
+			recommendedCost, _, _ := server.allocationCost(rates, record.CPURequestMilli, record.MemoryRequestBytes, record.Replicas)
 			switch {
 			case record.Replicas <= 0:
 				item.CostUnavailableReason = "the recorded replica snapshot is zero or unavailable; KubeRight will not assume one replica"
@@ -1007,7 +1011,7 @@ func (server *apiServer) savingsBasis() string {
 	if server.config.OpenCostURL != "" {
 		prices = "per-namespace unit prices derived from OpenCost allocation (configured prices as fallback)"
 	}
-	return "requested CPU and memory x the recorded replica snapshot x " + prices + " x 730 hours; modeled changes, not billing or realized savings"
+	return "requested CPU and memory x the recorded replica snapshot x " + prices + fmt.Sprintf(" x %.0f hours; modeled changes, not billing or realized savings", server.modelHours())
 }
 
 // priceSourceLabel names where savings prices come from.
@@ -1059,4 +1063,11 @@ func parseForecastWindow(raw string, fallback, step time.Duration) (time.Duratio
 		return 0, fmt.Errorf("window must be between 48h and %s at %s steps", maximum, step)
 	}
 	return window, nil
+}
+
+func (server *apiServer) modelHours() float64 {
+	if server.config.CostHours == 0 {
+		return hoursPerMonth
+	}
+	return float64(server.config.CostHours)
 }

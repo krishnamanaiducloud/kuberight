@@ -1,3 +1,7 @@
+# 0.1.0-rc.18.1 registry policy
+
+Trivy KSV-0125 (Medium) identifies the Docker Hub publisher as outside its built-in registry trust list. It remains unsuppressed. A mutable tag or compromised publisher could deliver a different executable. Verify the exact runtime digest with the independent Cosign public key and pin it under image.digest. Follow your admission policy. A clean CVE report alone does not establish registry trust.
+
 # Security review for kuberight 0.1.0-rc.17.1
 
 Automated release evidence review on December 30, 2026. Recheck by January 28, 2027. No human attestation or suppression is implied. Original reports and CycloneDX inventories are retained in local release evidence.

@@ -33,6 +33,12 @@ platform:
 # recommendations and reviews. KubeRight never changes workloads in either.
 operationMode: recommend
 
+# Default anonymous access is read-only. Use a dedicated namespace for demo.
+identity:
+  existingSecret: ""
+  tlsSecret: ""
+  demo: false
+
 # URL prefix to serve the dashboard and API under, such as /kuberight, when an
 # Ingress or Route shares a host by path. Empty serves them at the root. Set
 # the Ingress path (or route.path) to the same prefix; it is not stripped.
@@ -118,6 +124,7 @@ forecasting:
 # Operator-supplied unit prices for request-based savings estimates. Leave
 # both empty to disable estimates; KubeRight never invents prices.
 cost:
+  hoursPerMonth: 730
   cpuCoreHour: ""
   memoryGiBHour: ""
   currency: USD

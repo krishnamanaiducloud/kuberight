@@ -1,3 +1,5 @@
+> Historical assessment. See [the current certification report](certification.md) for the tested scope.
+
 # Production readiness
 
 ## Accuracy candidate

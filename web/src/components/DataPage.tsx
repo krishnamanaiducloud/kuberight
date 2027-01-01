@@ -1,4 +1,5 @@
-import { useDeferredValue, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { SessionContext } from '../session'
+import { useContext, useDeferredValue, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -66,6 +67,7 @@ type DataPageProps = {
 
 export function DataPage({ title, description, endpoint, columnKeys, actions, children, onRowClick, hideSort, namespaceScope, customColumns, selection }: DataPageProps) {
   const recommendationPage = endpoint.startsWith('/api/v1/recommendations') || endpoint.startsWith('/api/v1/approvals')
+  const session = useContext(SessionContext)
   const [searchParams, setSearchParams] = useSearchParams()
   const search = searchParams.get('q') ?? ''
   const deferredSearch = useDeferredValue(search)
@@ -153,7 +155,7 @@ export function DataPage({ title, description, endpoint, columnKeys, actions, ch
     <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1500, mx: 'auto' }}>
       <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: { sm: 'flex-end' }, gap: 2, mb: 3 }}>
         <Box>
-          <Typography variant="overline" color="primary.main">LIVE CONTROL PLANE</Typography>
+          <Typography variant="overline" color="primary.main">{session?.demo ? 'DEMO ACCESS · SAMPLE AND LIVE DATA' : 'LIVE CONTROL PLANE'}</Typography>
           <Typography variant="h3" component="h1" sx={{ fontSize: { xs: '2.125rem', sm: '3rem' }, overflowWrap: 'anywhere' }}>{title}</Typography>
           <Typography color="text.secondary" sx={{ mt: 1, maxWidth: 760 }}>{description}</Typography>
         </Box>

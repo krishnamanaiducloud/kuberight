@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { SessionContext } from '../session'
+import { useContext, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert, Box, Button, Chip, CircularProgress, Divider, Drawer, IconButton, Stack, Table, TableBody,
@@ -26,13 +27,14 @@ const riskGuidance = {
 } as const
 
 function ReviewPanel({ record }: { record: RecommendationRecord }) {
+  const protectedAccess=useContext(SessionContext)?.protected
   const client = useQueryClient()
   const [comment, setComment] = useState('')
   const evidence = recommendationEvidenceState(record)
   // Hold, insufficient-data, and unsupported advice can be rejected but not approved.
   const verdictBlocks = record.assessment !== undefined && record.assessment.status !== 'recommend'
   const mutation = useMutation({
-    mutationFn: (decision: 'approve' | 'reject') => api.post<RecommendationRecord>(`/api/v1/recommendations/${record.id}/review`, { decision, comment }),
+    mutationFn: (decision: 'approve' | 'reject' | 'snooze') => api.post<RecommendationRecord>(`/api/v1/recommendations/${record.id}/review`, { decision, comment }),
     onSuccess: (updated) => {
       client.setQueryData(['recommendation', record.id], updated)
       void client.invalidateQueries({ queryKey: ['resource'] })
@@ -40,16 +42,18 @@ function ReviewPanel({ record }: { record: RecommendationRecord }) {
     },
   })
   const error = mutation.error instanceof ApiError ? mutation.error.message : mutation.error ? 'The review could not be saved.' : undefined
+  if(record.snoozeUntil)return <Alert severity="info">Review snoozed until {formatDate(record.snoozeUntil)}. Refresh after this time to review the latest evidence.</Alert>
   const errorSeverity = mutation.error instanceof ApiError && [409, 503].includes(mutation.error.status) ? 'warning' : 'error'
   return (
     <Stack sx={{ gap: 1.5 }}>
       <Typography variant="body2" color="text.secondary">Approval records a decision for your change process. KubeRight never applies the change.</Typography>
-      <TextField size="small" multiline minRows={2} label="Comment" helperText="Required when rejecting" value={comment} onChange={(event) => setComment(event.target.value)} slotProps={{ htmlInput: { maxLength: 1024 } }} />
+      <TextField size="small" multiline minRows={2} label="Comment" helperText={protectedAccess ? "Each decision requires a reason. Omit credentials." : "Give a reason to reject or snooze. Omit credentials."} value={comment} onChange={(event) => setComment(event.target.value)} slotProps={{ htmlInput: { maxLength: 1024 } }} />
       {!evidence.canApprove && <Alert severity="error">Approval is disabled: {evidence.detail}</Alert>}
       {evidence.canApprove && verdictBlocks && <Alert severity="warning">Approval is disabled: the assessment status is {record.assessment!.status.replace('_', ' ')}. {record.assessment!.statusReasons.join(' ')}</Alert>}
       {error && <Alert severity={errorSeverity}>{error}</Alert>}
-      <Stack direction="row" sx={{ gap: 1 }}>
-        <Button variant="contained" color="success" disabled={mutation.isPending || !evidence.canApprove || verdictBlocks} onClick={() => mutation.mutate('approve')}>Approve</Button>
+      <Stack direction="row" sx={{ gap: 1, flexWrap:'wrap' }}>
+        {record.canSnooze && <Button variant="outlined" disabled={mutation.isPending || !comment.trim()} onClick={()=>mutation.mutate('snooze')}>Snooze 24 hours</Button>}
+        <Button variant="contained" color="success" disabled={mutation.isPending || !evidence.canApprove || verdictBlocks || (protectedAccess && !comment.trim())} onClick={() => mutation.mutate('approve')}>Approve</Button>
         <Button variant="outlined" color="error" disabled={mutation.isPending || comment.trim() === ''} onClick={() => mutation.mutate('reject')}>Reject</Button>
         {mutation.isPending && <CircularProgress size={22} sx={{ alignSelf: 'center' }} />}
       </Stack>
@@ -172,7 +176,7 @@ export function RecommendationDrawer({ id, onClose }: { id: string | undefined; 
             </Box>
 
             <Divider />
-            {record.reviewStatus === 'pending' ? <ReviewPanel record={record} /> : (
+            {record.reviewStatus === 'pending' ? <SessionContext.Consumer>{session => session?.role==='viewer' ? <Alert severity="info">Review requires operator or administrator access.</Alert> : <ReviewPanel record={record} />}</SessionContext.Consumer> : (
               <Stack sx={{ gap: 1.5 }}>
                 <Typography variant="body2">
                   {record.reviewStatus === 'approved' ? 'Approved' : 'Rejected'} by <strong>{record.reviewedBy}</strong>{record.reviewedAt ? ` on ${formatDate(record.reviewedAt)}` : ''}.

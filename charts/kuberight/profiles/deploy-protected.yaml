@@ -1,0 +1,6 @@
+identity:
+  existingSecret: kuberight-users
+  tlsSecret: kuberight-tls
+database:
+  enabled: true
+  existingSecret: external-postgres

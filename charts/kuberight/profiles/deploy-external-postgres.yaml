@@ -1,0 +1,4 @@
+database:
+  enabled: true
+  existingSecret: external-postgres
+  key: url

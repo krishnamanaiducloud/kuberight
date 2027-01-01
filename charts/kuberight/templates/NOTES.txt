@@ -2,9 +2,15 @@ KubeRight {{ .Chart.AppVersion }} has been rendered in {{ .Values.operationMode 
 
 Service:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "kuberight.fullname" . }} 8080:{{ .Values.service.port }}
-  http://127.0.0.1:8080{{ .Values.basePath }}/
+  {{ if .Values.identity.tlsSecret }}https{{ else }}http{{ end }}://127.0.0.1:8080{{ .Values.basePath }}/
 
-KubeRight has no sign-in, like Goldilocks: anyone who can reach this release's Service, Route, or Ingress can read the cluster inventory and approve or reject recommendations. Keep it on port-forward, or restrict who can reach the Route or Ingress.
+{{- if .Values.identity.existingSecret }}
+Protected mode. Use the configured TLS host, then sign in. Reviewers need an operator or admin role.
+{{- else if .Values.identity.demo }}
+DEMO ONLY. Anyone with access can record decisions. Use an isolated namespace and synthetic inputs.
+{{- else }}
+Anonymous read-only mode. Configure the protected profile with PostgreSQL and TLS to enable decisions.
+{{- end }}
 {{- if and .Values.networkPolicy.enabled (or .Values.ingress.enabled .Values.route.enabled) }}
 {{- if .Values.networkPolicy.ingressFromSameNamespace }}
 IMPORTANT: networkPolicy permits traffic from every pod in this namespace. Add your ingress controller selectors and disable same-namespace access if it is not required.

@@ -24,7 +24,7 @@ export function formatMillicores(value: number): string {
 }
 
 export function formatCurrency(value: number, currency = 'USD'): string {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 2 }).format(value)
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(value)
 }
 
 export function formatDate(value: string): string {

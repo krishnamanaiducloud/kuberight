@@ -1,0 +1,6 @@
+identity:
+  demo: true
+cost:
+  cpuCoreHour: "0.045"
+  memoryGiBHour: "0.006"
+  currency: USD

@@ -15,6 +15,7 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  minReadySeconds: 5
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
@@ -57,6 +58,12 @@ spec:
         - name: kuberight
           image: {{ include "kuberight.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if and (or .Values.autoscaling.enabled (gt (int .Values.replicaCount) 1)) (ge (int .Values.terminationGracePeriodSeconds) 10) }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          {{- end }}
           securityContext:
             {{- include "kuberight.containerSecurityContext" . | nindent 12 }}
           ports:
@@ -64,6 +71,20 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
+            {{- if .Values.identity.demo }}
+            - name: KUBERIGHT_DEMO
+              value: "true"
+            {{- end }}
+            {{- if .Values.identity.existingSecret }}
+            - name: KUBERIGHT_IDENTITY_FILE
+              value: /run/kr-identity/config.json
+            {{- end }}
+            {{- if .Values.identity.tlsSecret }}
+            - name: KUBERIGHT_TLS_DIR
+              value: /run/kr-tls
+            {{- end }}
+            - name: KUBERIGHT_COST_HOURS
+              value: {{ .Values.cost.hoursPerMonth | default 730 | quote }}
             - name: KUBERIGHT_LISTEN_ADDR
               value: ":8080"
             {{- with .Values.basePath }}
@@ -228,6 +249,9 @@ spec:
           {{- if .Values.probes.startup.enabled }}
           startupProbe:
             httpGet:
+              {{- if .Values.identity.tlsSecret }}
+              scheme: HTTPS
+              {{- end }}
               path: /healthz
               port: http
             failureThreshold: {{ .Values.probes.startup.failureThreshold }}
@@ -236,6 +260,9 @@ spec:
           {{- if .Values.probes.readiness.enabled }}
           readinessProbe:
             httpGet:
+              {{- if .Values.identity.tlsSecret }}
+              scheme: HTTPS
+              {{- end }}
               path: /readyz
               port: http
             initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
@@ -246,6 +273,9 @@ spec:
           {{- if .Values.probes.liveness.enabled }}
           livenessProbe:
             httpGet:
+              {{- if .Values.identity.tlsSecret }}
+              scheme: HTTPS
+              {{- end }}
               path: /healthz
               port: http
             initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
@@ -256,6 +286,16 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            {{- if .Values.identity.existingSecret }}
+            - name: identity
+              mountPath: /run/kr-identity
+              readOnly: true
+            {{- end }}
+            {{- if .Values.identity.tlsSecret }}
+            - name: tls
+              mountPath: /run/kr-tls
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
             {{- if .Values.database.caSecret }}
@@ -269,6 +309,16 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       volumes:
+        {{- if .Values.identity.existingSecret }}
+        - name: identity
+          secret:
+            secretName: {{ .Values.identity.existingSecret | quote }}
+        {{- end }}
+        {{- if .Values.identity.tlsSecret }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.identity.tlsSecret | quote }}
+        {{- end }}
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi

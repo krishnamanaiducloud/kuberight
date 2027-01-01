@@ -7,11 +7,7 @@ import (
 	"strings"
 )
 
-// KubeRight has no sign-in, like Goldilocks: every request is served as one
-// anonymous identity and every action is allowed. Who can reach the dashboard
-// is decided by the network (port-forward, NetworkPolicy, Route, or Ingress),
-// and KubeRight never changes workloads.
-
+// The production server gates the API in identity.go. The embedded handler retains its legacy interface.
 type Principal struct {
 	Username string
 	UID      string
@@ -28,7 +24,7 @@ type AccessAttributes struct {
 }
 
 // AccessController resolves the identity recorded with each action and
-// decides whether the action is allowed. The server uses openAccess; the
+// decides whether the action is allowed. The embedded default uses openAccess; the
 // interface remains so embedders and tests can attach identities to requests.
 type AccessController interface {
 	Authenticate(context.Context, string) (Principal, error)

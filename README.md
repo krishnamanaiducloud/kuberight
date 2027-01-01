@@ -6,19 +6,77 @@ Starting with 0.1.0-rc.17 the runtime image uses `docker.io/mohankrishna999/kube
 
 KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a single Go service that serves the API, the React dashboard, recommendations, diagnostics, and a built-in forecasting engine, installed with a Helm chart or standalone manifests. It needs only an existing Prometheus.
 
-> [Artifact Hub](https://artifacthub.io/packages/helm/kuberight/kuberight)
-> package target is chart `0.1.0-rc.17.1` for app `0.1.0-rc.17`. Use the chart version
-> with Helm. The shorter tag resolves to a container image. Verified Publisher
-> establishes repository control. Production approval remains open.
+## Choose an installation
 
-## Evaluating the accuracy candidate
+KubeRight compares Kubernetes requests with Prometheus usage. It forecasts resource demand and estimates how a change may affect monthly cost. Workload changes stay in your deployment process. A recorded approval alone changes no workload.
 
-The development tree targets app `0.1.0-rc.17` and chart `0.1.0-rc.17.1`.
-These are local candidate versions. Use a verified local image and chart
-together when evaluating this tree. The public install instructions below
-refer to the published release. Read [measurement safeguards](docs/known-limitations.md#measuring-recommendation-safety)
-before acting on an estimate. The [accuracy campaign](docs/accuracy-campaign.md)
-covers the release checks, resumable local validation and forecast experiments.
+The chart, appVersion and Linux amd64 production image use `0.1.0-rc.18.1`. Use Kubernetes 1.35 or newer, Helm 3.8+ or Helm 4, and an existing Prometheus with cAdvisor and kube-state-metrics for historical evidence. Confirm the target with `kubectl config current-context`. The default ServiceAccount reads only its namespace. Cluster-wide visibility requires permission to install the chart's read-only ClusterRole and binding.
+
+### Start with a single replica
+
+```sh
+helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
+  --version 0.1.0-rc.18.1 -n kuberight --create-namespace --wait --timeout 5m
+kubectl -n kuberight port-forward svc/kuberight 8080:8080
+```
+
+Open [Overview](http://localhost:8080/overview), [Workloads](http://localhost:8080/workloads) or [Savings](http://localhost:8080/savings). This private evaluation mode allows anonymous reads. Its memory store is temporary. Supply the Prometheus URL for your own cluster. Missing samples or unset prices limit the report.
+
+### Select platform and replica profiles
+
+```sh
+helm pull oci://registry-1.docker.io/mohankrishna999/kuberight --version 0.1.0-rc.18.1 --untar
+bash kuberight/profiles/install.sh --list
+bash kuberight/profiles/install.sh right playground --profile kind --profile single --profile demo --render
+```
+
+Replace `kind` with `kubernetes`, `minikube`, `k3s`, `openshift`, `rancher`, `eks`, `aks` or `gke`. These overlays select portable defaults. OpenShift leaves UID and group assignment to the platform. K9s is a client. Select the profile for its underlying cluster. Only Kind has live evidence for this release. Inspect the render before omitting `--render`. A final `-f site.yaml` wins over the profiles.
+
+| Profile | Use |
+|---|---|
+| `single` | One replica. Add `external-postgres` for durable data. |
+| `multi` | Two replicas, spread across two or more workers, a disruption budget and external PostgreSQL. |
+| `protected` | Sign-in, TOTP where provisioned, optional OIDC, TLS and durable sessions. Combine with single or multi. |
+| `demo` | Anonymous reviews and example USD rates on a private ClusterIP. Only use an isolated evaluation namespace. No synthetic data is injected automatically. |
+| `sample-rates` | Illustrative USD inputs only. Replace them with your contract rates. |
+
+### Install with your own PostgreSQL and sign-in
+
+Create the namespace first. Project these Secrets through your secure provisioner. Never store the values in Helm files, command arguments, launchers or source control.
+
+| Secret | Keys and purpose |
+|---|---|
+| `external-postgres` | `url` holds a PostgreSQL URL for an existing database. Use verify-full and the server CA. |
+| `kuberight-tls` | `tls.crt` and `tls.key` for the browser-visible DNS name. |
+| `kuberight-users` | `config.json` with managed identities. See the [identity guide](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/identity.md). |
+
+A dedicated migration Secret can be selected with `database.migrationJob.existingSecret`. The chart never installs or manages PostgreSQL. Provide the writer endpoint of a monitored HA service. Configure egress and ingress with the required API, DNS, Prometheus, PostgreSQL and OIDC destinations. Keep the Service private. Choose TLS passthrough or verified HTTPS upstreams when using TLS in the pod. Plain HTTP proxying to that listener fails.
+
+Example `site.yaml` with illustrative rates and a placeholder monitoring endpoint:
+
+```yaml
+rbac:
+  scope: cluster
+prometheus:
+  url: https://prometheus.monitoring.example
+cost:
+  cpuCoreHour: "0.045"
+  memoryGiBHour: "0.006"
+  currency: USD
+  hoursPerMonth: 730
+```
+
+```sh
+bash kuberight/profiles/install.sh kuberight kuberight --profile kubernetes --profile multi --profile protected -f site.yaml --render
+bash kuberight/profiles/install.sh kuberight kuberight --profile kubernetes --profile multi --profile protected -f site.yaml
+kubectl -n kuberight rollout status deploy/kuberight
+kubectl -n kuberight get pods,pdb,svc
+helm history kuberight -n kuberight
+```
+
+Confirm readiness, sign in through a trusted certificate, check the data window and test a fresh recommendation on a controlled workload. Back up the database before upgrades. Retain the prior values and revision. Use `helm rollback kuberight REVISION -n kuberight --wait` for an application rollback after checking compatibility. A rollback to an anonymous build requires isolation first. Helm does not restore database rows. Uninstall only the release with `helm uninstall kuberight -n kuberight`. External data and independently managed Secrets remain.
+
+See [pricing and forecast methodology](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/model.md), [integration coverage](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/adapters.md), [operations](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/operations-runbook.md) and the [release checks](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/certification.md).
 
 ## Helm chart
 
@@ -33,7 +91,7 @@ See [Helm chart publishing](docs/helm-publishing.md) for maintainer steps.
 ```sh
 helm upgrade --install kuberight \
   oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.17.1 --namespace kuberight --create-namespace
+  --version 0.1.0-rc.18.1 --namespace kuberight --create-namespace
 ```
 
 Before deployment, review the [production readiness report](docs/PRODUCTION-READINESS.md)
@@ -69,7 +127,7 @@ and [known limitations](docs/known-limitations.md).
 - Forecasts from a built-in engine using Prometheus history. Each forecast chooses its model by testing candidates on the series' own past against a seasonal-naive baseline, and reports that accuracy with its prediction interval. Hourly forecasts reach 7 days; daily forecasts reach 30 and 90 days from daily mean CPU and daily peak memory, and need at least 48 days of Prometheus history, and no fewer days than the horizon.
 - Request-based monthly cost estimates priced per namespace from [OpenCost](#cost-and-opencost) when configured, or from operator-configured unit prices. Every savings item names its price source. Node impact keeps three amounts apart: the request reduction, the feasible savings from removing the nodes the packing frees, and the bill, which KubeRight does not measure.
 - Persistent scoped policies (global, namespace, workload, container) with deterministic precedence. A cluster-specific scope wins over an all-clusters scope at the same level, then higher priority wins. Duplicate enabled scopes with equal priority are rejected, and resolution lists every applicable policy in order.
-- **No sign-in**, like Goldilocks: the dashboard and API open directly, with no token, login page, or sidecar. See [access](#access).
+- [Protected access](docs/identity.md) supports local accounts, managed TOTP and OIDC.
 - [GitOps pull requests](#gitops-pull-requests): an approved recommendation can be proposed as a pull request (GitHub, Gitea/Forgejo) or merge request (GitLab) that edits the workload's manifest.
 - A dashboard backed by the versioned Go API. It opens on CPU recommendations. The fleet overview, at `/overview`, counts pods, healthy workloads and those that need attention, OOM kills, restart anomalies, unschedulable pods, and CPU hotspots, next to Prometheus and forecasting health. Health counts use the same rules as the workload health view and cover workloads that have pods. It passes an automated WCAG 2.1 AA audit on every view. Views whose integrations are unavailable display that state instead of fabricated data.
 - Prometheus metric coverage on the Integrations page: whether CPU usage, memory usage, CPU throttling, kube-state-metrics, and node condition series are present, counted over the last 10 minutes, and which features need each. Missing metrics are reported as missing, never treated as zero.
@@ -380,17 +438,7 @@ Every attempt is audited.
 
 ## Access
 
-KubeRight has no sign-in, like [Goldilocks](https://github.com/FairwindsOps/goldilocks): no token, login page, OAuth proxy, or sidecar. Open it with a port-forward:
-
-```sh
-kubectl -n kuberight port-forward svc/kuberight 8080:8080
-```
-
-Then browse to `http://127.0.0.1:8080/`. Every request is served as the anonymous identity `system:anonymous`, which audit events and reviews record.
-
-- **Who can use it is decided by the network.** Anyone who can reach the Service, Route, or Ingress can read the cluster inventory and approve or reject recommendations. KubeRight never changes workloads, but keep it on a port-forward, or restrict the Route or Ingress with the NetworkPolicy, an IP allowlist, or your own authenticating ingress.
-- **What KubeRight can see is decided by its ServiceAccount.** `rbac.scope=namespace` (the default) shows one namespace; `rbac.scope=cluster` shows every namespace.
-- **Upgrades from releases with sign-in.** The `auth`, `approvals`, and `rbac.authReviews` values are accepted and ignored, and the `KUBERIGHT_AUTH_MODE`, `KUBERIGHT_API_TOKEN`, `KUBERIGHT_OIDC_*`, `KUBERIGHT_TOKEN_AUDIENCE`, and `KUBERIGHT_REQUIRE_DISTINCT_APPROVER` settings are logged at startup as removed. The oauth-proxy and oauth2-proxy sidecars, the cookie-secret init container, and the TokenReview and SubjectAccessReview RBAC are no longer rendered.
+See the [identity guide](docs/identity.md) for roles, Secret configuration, session revocation and migration. Legacy auth keys are ignored. Use the identity profile.
 
 ### Serving under a URL prefix
 

@@ -7,19 +7,77 @@ recommendations. Its ServiceAccount is read-only: it does not patch or restart
 workloads. Applying an approved recommendation remains an operator or GitOps
 action.
 
-> [Artifact Hub](https://artifacthub.io/packages/helm/kuberight/kuberight)
-> package target is chart `0.1.0-rc.17.1` for image `0.1.0-rc.17`. Use the full chart
-> version in every Helm command. Production approval remains open. Review the
-> [production readiness report](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md)
-> and [known limitations](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/known-limitations.md)
-> before evaluation. This chart release does not mean production certification.
+## Choose an installation
 
-## Candidate versions
+KubeRight compares Kubernetes requests with Prometheus usage. It forecasts resource demand and estimates how a change may affect monthly cost. Workload changes stay in your deployment process. A recorded approval alone changes no workload.
 
-This source packages chart `0.1.0-rc.17.1` for app `0.1.0-rc.17`.
-For local validation, load the candidate image into the isolated cluster and
-override `image.repository` and `image.digest` with the verified image.
-Do not use the older public image to evaluate the candidate chart.
+The chart, appVersion and Linux amd64 production image use `0.1.0-rc.18.1`. Use Kubernetes 1.35 or newer, Helm 3.8+ or Helm 4, and an existing Prometheus with cAdvisor and kube-state-metrics for historical evidence. Confirm the target with `kubectl config current-context`. The default ServiceAccount reads only its namespace. Cluster-wide visibility requires permission to install the chart's read-only ClusterRole and binding.
+
+### Start with a single replica
+
+```sh
+helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
+  --version 0.1.0-rc.18.1 -n kuberight --create-namespace --wait --timeout 5m
+kubectl -n kuberight port-forward svc/kuberight 8080:8080
+```
+
+Open [Overview](http://localhost:8080/overview), [Workloads](http://localhost:8080/workloads) or [Savings](http://localhost:8080/savings). This private evaluation mode allows anonymous reads. Its memory store is temporary. Supply the Prometheus URL for your own cluster. Missing samples or unset prices limit the report.
+
+### Select platform and replica profiles
+
+```sh
+helm pull oci://registry-1.docker.io/mohankrishna999/kuberight --version 0.1.0-rc.18.1 --untar
+bash kuberight/profiles/install.sh --list
+bash kuberight/profiles/install.sh right playground --profile kind --profile single --profile demo --render
+```
+
+Replace `kind` with `kubernetes`, `minikube`, `k3s`, `openshift`, `rancher`, `eks`, `aks` or `gke`. These overlays select portable defaults. OpenShift leaves UID and group assignment to the platform. K9s is a client. Select the profile for its underlying cluster. Only Kind has live evidence for this release. Inspect the render before omitting `--render`. A final `-f site.yaml` wins over the profiles.
+
+| Profile | Use |
+|---|---|
+| `single` | One replica. Add `external-postgres` for durable data. |
+| `multi` | Two replicas, spread across two or more workers, a disruption budget and external PostgreSQL. |
+| `protected` | Sign-in, TOTP where provisioned, optional OIDC, TLS and durable sessions. Combine with single or multi. |
+| `demo` | Anonymous reviews and example USD rates on a private ClusterIP. Only use an isolated evaluation namespace. No synthetic data is injected automatically. |
+| `sample-rates` | Illustrative USD inputs only. Replace them with your contract rates. |
+
+### Install with your own PostgreSQL and sign-in
+
+Create the namespace first. Project these Secrets through your secure provisioner. Never store the values in Helm files, command arguments, launchers or source control.
+
+| Secret | Keys and purpose |
+|---|---|
+| `external-postgres` | `url` holds a PostgreSQL URL for an existing database. Use verify-full and the server CA. |
+| `kuberight-tls` | `tls.crt` and `tls.key` for the browser-visible DNS name. |
+| `kuberight-users` | `config.json` with managed identities. See the [identity guide](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/identity.md). |
+
+A dedicated migration Secret can be selected with `database.migrationJob.existingSecret`. The chart never installs or manages PostgreSQL. Provide the writer endpoint of a monitored HA service. Configure egress and ingress with the required API, DNS, Prometheus, PostgreSQL and OIDC destinations. Keep the Service private. Choose TLS passthrough or verified HTTPS upstreams when using TLS in the pod. Plain HTTP proxying to that listener fails.
+
+Example `site.yaml` with illustrative rates and a placeholder monitoring endpoint:
+
+```yaml
+rbac:
+  scope: cluster
+prometheus:
+  url: https://prometheus.monitoring.example
+cost:
+  cpuCoreHour: "0.045"
+  memoryGiBHour: "0.006"
+  currency: USD
+  hoursPerMonth: 730
+```
+
+```sh
+bash kuberight/profiles/install.sh kuberight kuberight --profile kubernetes --profile multi --profile protected -f site.yaml --render
+bash kuberight/profiles/install.sh kuberight kuberight --profile kubernetes --profile multi --profile protected -f site.yaml
+kubectl -n kuberight rollout status deploy/kuberight
+kubectl -n kuberight get pods,pdb,svc
+helm history kuberight -n kuberight
+```
+
+Confirm readiness, sign in through a trusted certificate, check the data window and test a fresh recommendation on a controlled workload. Back up the database before upgrades. Retain the prior values and revision. Use `helm rollback kuberight REVISION -n kuberight --wait` for an application rollback after checking compatibility. A rollback to an anonymous build requires isolation first. Helm does not restore database rows. Uninstall only the release with `helm uninstall kuberight -n kuberight`. External data and independently managed Secrets remain.
+
+See [pricing and forecast methodology](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/model.md), [integration coverage](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/adapters.md), [operations](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/operations-runbook.md) and the [release checks](https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/certification.md).
 
 ## Prerequisites
 
@@ -38,10 +96,7 @@ Do not use the older public image to evaluate the candidate chart.
 - For multiple API replicas or autoscaling, an external PostgreSQL database,
   a pre-created connection Secret, and persistent database backups. The chart
   does not deploy PostgreSQL or Prometheus.
-- A trusted access path. KubeRight has **no sign-in**. Anyone who can reach the
-  Service, Route, or Ingress can view cluster inventory and review
-  recommendations. Keep the default ClusterIP private or restrict external
-  access at the network / identity gateway. `/metrics` is also unauthenticated.
+- Keep access private. Use the protected profile for authenticated decisions.
 
 ## Install from Artifact Hub / OCI
 
@@ -51,7 +106,7 @@ from Docker Hub. The repository is `oci://registry-1.docker.io/mohankrishna999/k
 ```sh
 helm upgrade --install kuberight \
   oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.17.1 \
+  --version 0.1.0-rc.18.1 \
   --namespace kuberight --create-namespace
 ```
 
@@ -98,16 +153,16 @@ Examples:
 
 ```sh
 helm pull oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.17.1 --untar
+  --version 0.1.0-rc.18.1 --untar
 
 # OpenShift: review the Route and configure namespace/network access.
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.17.1 -n kuberight --create-namespace \
+  --version 0.1.0-rc.18.1 -n kuberight --create-namespace \
   -f kuberight/profiles/openshift.yaml
 
 # Fleet-wide inventory: intentionally requests cluster-scoped read access.
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.17.1 -n kuberight --create-namespace \
+  --version 0.1.0-rc.18.1 -n kuberight --create-namespace \
   -f kuberight/profiles/cluster-wide.yaml
 ```
 
@@ -138,9 +193,9 @@ View defaults and the complete schema:
 
 ```sh
 helm show values oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.17.1
+  --version 0.1.0-rc.18.1
 helm show chart oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.17.1
+  --version 0.1.0-rc.18.1
 ```
 
 Important values:
@@ -168,9 +223,9 @@ release. Review the rendered changes before applying them:
 
 ```sh
 helm template kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.17.1 -n kuberight -f values.yaml
+  --version 0.1.0-rc.18.1 -n kuberight -f values.yaml
 helm upgrade kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.17.1 -n kuberight -f values.yaml --wait --timeout 5m
+  --version 0.1.0-rc.18.1 -n kuberight -f values.yaml --wait --timeout 5m
 ```
 
 Helm rollback does not reverse database migrations. Confirm the target binary

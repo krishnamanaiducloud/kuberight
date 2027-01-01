@@ -1,6 +1,7 @@
 import { createTheme } from '@mui/material/styles'
 
-export const theme = createTheme({
+const light = typeof localStorage !== 'undefined' && localStorage.getItem('kr-appearance') === 'light'
+const darkTheme = createTheme({
   palette: {
     mode: 'dark',
     primary: { main: '#66d9c4', light: '#9df3e1', dark: '#20a78f' },
@@ -67,3 +68,15 @@ export const theme = createTheme({
     MuiLinearProgress: { defaultProps: { 'aria-label': 'Loading' } },
   },
 })
+
+export const theme = light ? createTheme({
+  palette:{mode:'light',primary:{main:'#006b60'},secondary:{main:'#93401d'},background:{default:'#f1f6f7',paper:'#ffffff'}},
+  typography:darkTheme.typography,
+  shape:darkTheme.shape,
+  components:{
+    MuiTableContainer:{defaultProps:{tabIndex:0}},
+    MuiCircularProgress:{defaultProps:{'aria-label':'Loading'}},
+    MuiCssBaseline:{styleOverrides:{':focus-visible':{outline:'3px solid #08665a',outlineOffset:2}}},
+    MuiTooltip:{defaultProps:{describeChild:true}},
+  }
+}) : darkTheme

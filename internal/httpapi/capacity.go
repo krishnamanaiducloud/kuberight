@@ -315,7 +315,7 @@ func (server *apiServer) costTiers(ctx context.Context, current, recommended pac
 		return map[string]any{"available": false, "reason": server.unpricedReason(), "billing": billing}
 	}
 	monthly := func(cpuMilli, memoryBytes float64) float64 {
-		value := (cpuMilli/1000*prices.CPUCoreHour + memoryBytes/(1<<30)*prices.MemoryGiBHour) * hoursPerMonth
+		value := (cpuMilli/1000*prices.CPUCoreHour + memoryBytes/(1<<30)*prices.MemoryGiBHour) * server.modelHours()
 		return math.Round(value*100) / 100
 	}
 	nodes, nodeCPU, nodeMemory := 0, 0.0, 0.0
@@ -333,12 +333,12 @@ func (server *apiServer) costTiers(ctx context.Context, current, recommended pac
 		"available": true, "currency": server.config.CostCurrency, "priceSource": prices.Source,
 		"requestReduction": map[string]any{
 			"monthly": monthly(float64(current.CPURequested-recommended.CPURequested), float64(current.MemoryRequests-recommended.MemoryRequests)),
-			"detail":  "Lower requests across every replica, priced at unit prices for 730 hours. Requests alone do not change the bill.",
+			"detail":  "Lower requests across every replica, priced at unit prices for " + fmt.Sprintf("%.0f", server.modelHours()) + " hours. Requests alone do not change the bill.",
 		},
 		"feasibleNodeSavings": map[string]any{
 			"nodes":   nodes,
 			"monthly": monthly(nodeCPU, nodeMemory),
-			"detail":  "The allocatable CPU and memory of the nodes the packing frees, after node-group minimums, priced at unit prices for 730 hours. An estimate of what removing those nodes could save, not a quote.",
+			"detail":  "The allocatable CPU and memory of the nodes the packing frees, after node-group minimums, priced at unit prices for " + fmt.Sprintf("%.0f", server.modelHours()) + " hours. An estimate of what removing those nodes could save, not a quote.",
 		},
 		"billing": billing,
 	}

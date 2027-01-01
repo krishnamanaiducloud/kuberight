@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { SessionContext } from '../session'
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link as RouterLink, useLocation } from 'react-router-dom'
@@ -16,6 +18,12 @@ const drawerWidth = 272
 export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation()
   const theme = useTheme()
+  const session=useContext(SessionContext)
+  const [logoutFailed,setLogoutFailed]=useState(false)
+  async function logout(){
+    try { await api.post('/api/session/logout',{}); window.location.reload() }
+    catch { setLogoutFailed(true) }
+  }
   const desktop = useMediaQuery(theme.breakpoints.up('lg'))
   const [drawerOpen, setDrawerOpen] = useState(false)
 	// KubeRight has no sign-in, so the mode is unknown only while the API is
@@ -60,7 +68,7 @@ export function Shell({ children }: { children: ReactNode }) {
               to={item.path}
               selected={active}
               onClick={() => setDrawerOpen(false)}
-              sx={{ borderRadius: 2, mb: .25, minHeight: 42, '&.Mui-selected': { bgcolor: 'rgba(102,217,196,.14)', color: 'primary.light' } }}
+              sx={{ borderRadius: 2, mb: .25, minHeight: 42, '&.Mui-selected': { bgcolor: 'rgba(102,217,196,.14)', color: theme.palette.mode==='light'?'primary.dark':'primary.light' } }}
             >
               <ListItemIcon sx={{ minWidth: 38, color: active ? 'primary.main' : 'text.secondary' }}>{item.icon}</ListItemIcon>
               <ListItemText primary={item.label} slotProps={{ primary: { sx: { fontSize: 13.5, fontWeight: active ? 750 : 550 } } }} />
@@ -71,6 +79,10 @@ export function Shell({ children }: { children: ReactNode }) {
       <Box sx={{ mt: 'auto', p: 2 }}>
         <Box sx={{ p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'rgba(255,255,255,.02)' }}>
           <Typography variant="caption" color="text.secondary">Operational mode</Typography>
+          <Typography variant="body2">{session?.demo?'Demo access · reviews are anonymous':session?.role}</Typography>
+          <Button size="small" onClick={()=>{localStorage.setItem('kr-appearance',theme.palette.mode==='light'?'dark':'light');window.location.reload()}}>Switch to {theme.palette.mode==='light'?'dark':'light'} mode</Button>
+          {session?.protected && <Button onClick={()=>void logout()}>Sign out</Button>}
+          {logoutFailed && <Typography role="alert">Sign-out failed. Retry.</Typography>}
           <Typography sx={{ fontWeight: 800, color: 'secondary.main' }}>{modeLabel}</Typography>
           <Typography variant="caption" color="text.secondary">{modeDescription}</Typography>
         </Box>
@@ -88,12 +100,12 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         Skip to main content
       </Button>
-      <AppBar position="fixed" elevation={0} sx={{ ml: { lg: `${drawerWidth}px` }, width: { lg: `calc(100% - ${drawerWidth}px)` }, bgcolor: 'rgba(7,17,28,.88)', backdropFilter: 'blur(16px)', borderBottom: '1px solid rgba(148,188,196,.12)' }}>
+      <AppBar position="fixed" elevation={0} sx={{ color: 'text.primary', ml: { lg: `${drawerWidth}px` }, width: { lg: `calc(100% - ${drawerWidth}px)` }, bgcolor: theme.palette.mode==='light'?'background.paper':'rgba(7,17,28,.88)', backdropFilter: 'blur(16px)', borderBottom: '1px solid rgba(148,188,196,.12)' }}>
         <Toolbar sx={{ minHeight: 76 }}>
           {!desktop && <IconButton aria-label="Open navigation" onClick={() => setDrawerOpen(true)} sx={{ mr: 1 }}><MenuIcon /></IconButton>}
           <Box sx={{ flexGrow: 1 }}>
             <Typography variant="caption" color="text.secondary">CONTROL PLANE</Typography>
-            <Typography sx={{ fontWeight: 750 }}>Verified signals only</Typography>
+            <Typography sx={{ fontWeight: 750 }}>{session?.demo ? 'Demo · modeled costs' : session?.role === 'viewer' ? 'Viewer · read only' : 'Verified signals only'}</Typography>
           </Box>
           <Chip icon={<ShieldOutlined />} label={`${modeLabel} mode`} color="warning" variant="outlined" sx={{ display: { xs: 'none', sm: 'flex' } }} />
         </Toolbar>

@@ -1,0 +1,14 @@
+# Integration evidence
+
+| Capability | Status | Scope |
+|---|---|---|
+| Kubernetes API, PostgreSQL, Prometheus | VERIFIED LIVE | WSL2 Kind inventory, SQL-backed reviews and sessions, real Prometheus queries. |
+| Workload controller mapping | VERIFIED WITH FIXTURES/MOCK | Prometheus replay with rollouts, batch jobs, pod replacement and partial signals. |
+| Local login and TOTP | VERIFIED LIVE | Secret-backed users, expiry, lockout, replay, versioned session cookies and role checks. |
+| OIDC | VERIFIED WITH FIXTURES/MOCK | Local TLS discovery, code exchange, signed claims and group mapping. Six group names model provider arrangements. No live tenant claim. |
+| OpenCost, external GitOps, webhook delivery | IMPLEMENTED UNVERIFIED | Site endpoints, branch policies, delivery and price semantics require live integration checks. |
+| Minikube, K3s, Rancher, OpenShift, GKE, EKS, AKS | IMPLEMENTED UNVERIFIED | Rendered and linted profiles only. No platform-specific conformance or storage claim. |
+| SAML, public provider billing, automatic per-team invoicing, GPU sizing, direct workload mutation | PLANNED | No billing adapter or workload write role is installed. Direct apply remains disabled. |
+| Hosted identity, multi-zone recovery and automatic PostgreSQL failover | BLOCKED | Require approved tenants, redirect URIs, provider group mapping, a redundant database with a writer endpoint and real failure domains. |
+
+Use Prometheus for usage. Metrics Server alone cannot supply the historical windows. Check HPA, VPA, Karpenter, LimitRange, quota, ownership and business change windows in the target environment before applying an export. The portal does not guarantee every admission or autoscaler interaction.

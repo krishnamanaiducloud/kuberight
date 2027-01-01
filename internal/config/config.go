@@ -76,6 +76,7 @@ type Config struct {
 	CostCPUCoreHour   float64
 	CostMemoryGiBHour float64
 	CostCurrency      string
+	CostHours         int
 
 	// LatencyQuery is an optional PromQL template, in seconds, correlated with
 	// resource signals. It must use $namespace, $workload, or $container.
@@ -153,6 +154,9 @@ func (c Config) Normalized() Config {
 	}
 	if c.DatabaseMaxConns == 0 {
 		c.DatabaseMaxConns = 10
+	}
+	if c.CostHours == 0 {
+		c.CostHours = 730
 	}
 	if c.CostCurrency == "" {
 		c.CostCurrency = "USD"
@@ -233,6 +237,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.PrometheusMaxInFlight, err = parseInt("KUBERIGHT_PROMETHEUS_MAX_IN_FLIGHT", 8, 1, 1024); err != nil {
+		return Config{}, err
+	}
+	if cfg.CostHours, err = parseInt("KUBERIGHT_COST_HOURS", 730, 1, 744); err != nil {
 		return Config{}, err
 	}
 	if cfg.CostCPUCoreHour, err = parseFloat("KUBERIGHT_COST_CPU_CORE_HOUR", 0, 0, 1000); err != nil {
@@ -361,6 +368,9 @@ func (c Config) Validate() error {
 				return fmt.Errorf("%s window divided by step must not exceed %d points", item.name, MaximumQueryPoints)
 			}
 		}
+	}
+	if c.CostHours < 0 || c.CostHours > 744 {
+		return errors.New("monthly model hours must be 1 to 744")
 	}
 	if c.CostCPUCoreHour < 0 || c.CostMemoryGiBHour < 0 || c.CostCPUCoreHour > 1000 || c.CostMemoryGiBHour > 1000 {
 		return errors.New("cost unit prices must be between 0 and 1000")

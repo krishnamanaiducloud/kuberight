@@ -178,6 +178,7 @@ test('primary navigation and data tabs work against the deployed APIs', async ({
 
 // Writes are opt-in and restricted to the dedicated test Deployment on a local installation.
 if (process.env.KUBERIGHT_E2E_POLICY_FIXTURE === 'kr-tab-check') {
+  const policyNamespace = process.env.KUBERIGHT_E2E_MULTI_CONTAINER_NAMESPACE ?? 'samples'
   test('creates, resolves, edits and deletes a policy limited to the sample API', async ({ page }, testInfo) => {
     const base = new URL(testInfo.project.use.baseURL!)
     expect(['127.0.0.1', 'localhost', '[::1]']).toContain(base.hostname)
@@ -199,7 +200,7 @@ if (process.env.KUBERIGHT_E2E_POLICY_FIXTURE === 'kr-tab-check') {
     await create.getByRole('combobox', { name: 'Applies to' }).click()
     await page.getByRole('option', { name: 'A container' }).click()
     await create.getByRole('combobox', { name: 'Namespace' }).click()
-    await page.getByRole('option', { name: 'samples', exact: true }).click()
+    await page.getByRole('option', { name: policyNamespace, exact: true }).click()
     await create.getByRole('combobox', { name: 'Kind' }).click()
     await page.getByRole('option', { name: 'Deployment', exact: true }).click()
     await create.getByRole('textbox', { name: 'Workload' }).fill('kr-tab-check')
@@ -209,9 +210,9 @@ if (process.env.KUBERIGHT_E2E_POLICY_FIXTURE === 'kr-tab-check') {
       await create.getByRole('button', { name: 'Create' }).click()
       await expect(row).toBeVisible()
       await page.getByRole('combobox', { name: 'Namespace' }).click()
-      await page.getByRole('option', { name: 'samples', exact: true }).click()
+      await page.getByRole('option', { name: policyNamespace, exact: true }).click()
       await page.getByRole('combobox', { name: 'Workload' }).fill('kr-tab-check')
-      await page.getByRole('option', { name: 'samples / Deployment / kr-tab-check' }).click()
+      await page.getByRole('option', { name: policyNamespace + ' / Deployment / kr-tab-check' }).click()
       const resolve = page.getByRole('button', { name: 'Resolve' })
       await resolve.click()
       await expect(page.getByLabel('Resolution')).toContainText(name)
@@ -235,7 +236,7 @@ if (process.env.KUBERIGHT_E2E_POLICY_FIXTURE === 'kr-tab-check') {
     } finally {
       const record = await list()
       if (record) {
-        expect(record.scope).toMatchObject({ namespace: 'samples', workload: 'kr-tab-check', container: 'api' })
+        expect(record.scope).toMatchObject({ namespace: policyNamespace, workload: 'kr-tab-check', container: 'api' })
         const deleted = await page.request.delete(`${path}/${encodeURIComponent(record.id)}`, { data: { version: record.version } })
         expect(deleted.ok()).toBe(true)
       }

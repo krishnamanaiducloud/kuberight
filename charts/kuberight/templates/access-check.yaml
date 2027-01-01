@@ -1,0 +1,6 @@
+{{- if and .Values.identity.existingSecret (or (not .Values.database.enabled) (not .Values.identity.tlsSecret) .Values.identity.demo) }}
+{{- fail "Protected access requires PostgreSQL, identity.tlsSecret and demo disabled." }}
+{{- end }}
+{{- if and .Values.identity.demo (or .Values.ingress.enabled .Values.route.enabled (ne .Values.service.type "ClusterIP")) }}
+{{- fail "Keep unauthenticated demo access on an internal ClusterIP without Ingress or Route." }}
+{{- end }}

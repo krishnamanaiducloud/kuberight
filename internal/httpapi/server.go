@@ -75,6 +75,9 @@ type Forecaster interface {
 }
 
 type Dependencies struct {
+	Identity   *Identity
+	ProtectAPI bool
+	Demo       bool
 	Access     AccessController
 	Repository repository.Store
 	Provider   CollectionProvider
@@ -94,7 +97,9 @@ type Dependencies struct {
 }
 
 type apiServer struct {
-	config config.Config
+	identity         *Identity
+	protectAPI, demo bool
+	config           config.Config
 	// coverage caches the metric-family probe for the status pages.
 	coverageMu sync.Mutex
 	coverage   []usage.MetricCoverage
@@ -170,8 +175,8 @@ func newAPIServer(cfg config.Config, dependencies Dependencies) (*apiServer, err
 		}
 	}
 	server := &apiServer{
-		config:     cfg,
-		access:     access,
+		config: cfg,
+		access: access, identity: dependencies.Identity, protectAPI: dependencies.ProtectAPI, demo: dependencies.Demo,
 		repository: repo,
 		provider:   dependencies.Provider,
 		usage:      dependencies.Usage,
@@ -250,6 +255,10 @@ func (server *apiServer) routes() (http.Handler, error) {
 		if err != nil {
 			return nil, err
 		}
+		if server.protectAPI {
+			h := spa.(*spaHandler)
+			h.index = []byte(strings.Replace(string(h.index), "<head>", "<head><meta name=kr-session content=enabled>", 1))
+		}
 		mux.Handle("/", spa)
 	} else {
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +267,11 @@ func (server *apiServer) routes() (http.Handler, error) {
 	}
 
 	var handler http.Handler = mux
-	handler = server.withAuthentication(handler)
+	if server.protectAPI {
+		handler = server.identity.guard(handler, server.demo)
+	} else {
+		handler = server.withAuthentication(handler)
+	}
 	handler = server.withRequestLimits(handler)
 	handler = withRecovery(handler, logger)
 	handler = withTelemetry(handler, logger, server.metrics)

@@ -505,3 +505,33 @@ FROM audit_events`+match+` ORDER BY event_timestamp DESC, id DESC LIMIT $2 OFFSE
 	}
 	return repository.AuditListResult{Items: items, Page: page, PageSize: pageSize, Total: int(total)}, nil
 }
+
+// ReviewHold serializes a reminder and a decision on the same recommendation.
+// A zero deadline checks for an active hold before recording a terminal decision.
+func (tx *transaction) ReviewHold(ctx context.Context, id string, until time.Time, actor, reason string) error {
+	var status string
+	if e := tx.tx.QueryRow(ctx, "select review_status from recommendations where id=$1 for update", id).Scan(&status); e != nil {
+		return e
+	}
+	if status != repository.ReviewPending {
+		return repository.ErrReviewConflict
+	}
+	var active bool
+	if e := tx.tx.QueryRow(ctx, "select exists(select 1 from kr_review_holds where id=$1 and until_at>now())", id).Scan(&active); e != nil {
+		return e
+	}
+	if active {
+		return repository.ErrReviewHeld
+	}
+	if until.IsZero() {
+		return nil
+	}
+	_, err := tx.tx.Exec(ctx, `insert into kr_review_holds(id,until_at,actor,reason) values($1,$2,$3,$4)
+ on conflict (id) do update set until_at=EXCLUDED.until_at, actor=EXCLUDED.actor,reason=EXCLUDED.reason`, id, until, actor, reason)
+	return err
+}
+func (s *Store) HoldUntil(ctx context.Context, id string) (*time.Time, error) {
+	var until *time.Time
+	err := s.pool.QueryRow(ctx, "select max(until_at) from kr_review_holds where id=$1 and until_at>now()", id).Scan(&until)
+	return until, err
+}

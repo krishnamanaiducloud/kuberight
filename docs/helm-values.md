@@ -38,7 +38,7 @@ The old `inventory.resync` value is accepted for compatibility and ignored. Inve
 | `rbac.monitoring.enabled` | `true` | Grant list-only access to pods, workload controllers, and autoscalers queried by inventory. Pod owner references provide exact hotspot attribution; cluster scope also lists nodes and namespaces. |
 | `rbac.extraRules` | `[]` | Additional Role/ClusterRole rules; review carefully. |
 
-KubeRight has no in-app sign-in or API authorization. Its ServiceAccount RBAC bounds what the application can read from Kubernetes; it does not identify or restrict HTTP callers. Anyone who can reach the Service, Route, or Ingress can call the API. Keep it private or restrict access with a trusted gateway and network policy. Legacy `auth`, `approvals`, and `rbac.authReviews` values are accepted from older values files and ignored; remove them and do not rely on them for access control.
+The identity fields are identity.existingSecret, identity.tlsSecret and identity.demo. cost.hoursPerMonth accepts 1–744. Default access is private and read-only. Enable PostgreSQL, native TLS and the protected identity profile for authenticated decisions. See [the identity guide](identity.md).
 
 ## Exposure and configuration
 

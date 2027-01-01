@@ -1,0 +1,17 @@
+{{- $cpu := toString .Values.cost.cpuCoreHour -}}
+{{- $mem := toString .Values.cost.memoryGiBHour -}}
+{{- if ne (empty $cpu) (empty $mem) -}}
+{{- fail "Set both cost.cpuCoreHour and cost.memoryGiBHour, or leave both empty." -}}
+{{- end }}
+{{- range $price := list $cpu $mem }}
+{{- if and $price (or (le (float64 $price) 0.0) (gt (float64 $price) 1000.0)) }}
+{{- fail "Configured hourly rates must be positive and no greater than 1000 per unit." }}
+{{- end }}
+{{- end }}
+{{- $window := .Values.recommendations.window -}}
+{{- if regexMatch "^[0-9]+(h|m|s)$" $window }}
+{{- $seconds := mul (int (regexFind "^[0-9]+" $window)) (get (dict "h" 3600 "m" 60 "s" 1) (regexFind "[hms]$" $window)) }}
+{{- if or (lt $seconds 3600) (gt $seconds 2592000) }}
+{{- fail "recommendations.window must be between 1h and 720h" }}
+{{- end }}
+{{- end }}

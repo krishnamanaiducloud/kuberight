@@ -529,7 +529,11 @@ func filterAndSort(records []map[string]any, query httpapi.CollectionQuery) []ma
 		}
 		if filter != "" {
 			matched := false
-			for _, value := range record {
+			for key, value := range record {
+				// Hidden identities and cluster scope otherwise match every row in a release.
+				if key == "cluster" || key == "uid" || key == "sourceSpecFingerprint" || key == "resourceVersion" || key == "id" {
+					continue
+				}
 				if strings.Contains(strings.ToLower(fmt.Sprint(value)), filter) {
 					matched = true
 					break

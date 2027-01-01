@@ -36,7 +36,12 @@ type appliedMigration struct {
 // transaction, while holding a database-wide advisory lock. It fails closed
 // when an applied migration's checksum differs from the embedded copy or the
 // database is newer than this binary.
-func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+func Migrate(ctx context.Context, pool *pgxpool.Pool) error { return migrate(ctx, pool, false) }
+
+// MigratePortal installs the portal session extension alongside the core store.
+// Older readers can still verify their unchanged migration chain.
+func MigratePortal(ctx context.Context, pool *pgxpool.Pool) error { return migrate(ctx, pool, true) }
+func migrate(ctx context.Context, pool *pgxpool.Pool, portal bool) error {
 	migrations, err := Migrations()
 	if err != nil {
 		return err
@@ -74,7 +79,21 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		}
 	}
-	return nil
+	if !portal {
+		return nil
+	}
+	// Separate, additive identity tables keep version 8 readers rollback-compatible.
+	// The migration advisory lock is still held, including on concurrent first install.
+	_, err = conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS kr_sessions(
+ id bytea PRIMARY KEY, actor text NOT NULL, role text NOT NULL, expires timestamptz NOT NULL);
+ CREATE INDEX IF NOT EXISTS kr_sessions_expiry ON kr_sessions(expires);
+ CREATE TABLE IF NOT EXISTS kr_signins(
+ actor text PRIMARY KEY, attempts integer NOT NULL DEFAULT 0, since timestamptz NOT NULL DEFAULT now(), step bigint NOT NULL DEFAULT -1);
+ CREATE TABLE IF NOT EXISTS kr_review_holds(
+ id text PRIMARY KEY REFERENCES recommendations(id) ON DELETE CASCADE, until_at timestamptz NOT NULL, actor text NOT NULL, reason text NOT NULL);
+ CREATE TABLE IF NOT EXISTS kr_identity_audit(
+ at timestamptz NOT NULL DEFAULT now(), actor text NOT NULL, event text NOT NULL);`)
+	return err
 }
 
 // VerifySchema confirms that every embedded migration has been applied with

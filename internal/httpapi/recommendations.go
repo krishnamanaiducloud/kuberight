@@ -220,6 +220,18 @@ func (server *apiServer) getRecommendation(w http.ResponseWriter, r *http.Reques
 	if !server.authorize(w, r, AccessAttributes{Verb: "get", Resource: "recommendations", Namespace: record.Namespace, Name: id}) {
 		return
 	}
+	if server.protectAPI && record.ReviewStatus == repository.ReviewPending {
+		if store, ok := server.repository.(interface {
+			HoldUntil(context.Context, string) (*time.Time, error)
+		}); ok {
+			record.CanSnooze = true
+			record.SnoozeUntil, err = store.HoldUntil(r.Context(), id)
+			if err != nil {
+				server.repositoryFailure(w, r, "load review hold", err)
+				return
+			}
+		}
+	}
 	respondJSON(w, http.StatusOK, record)
 }
 
@@ -771,11 +783,20 @@ func (server *apiServer) reviewRecommendation(w http.ResponseWriter, r *http.Req
 		return
 	}
 	status := map[string]string{"approve": repository.ReviewApproved, "reject": repository.ReviewRejected}[request.Decision]
-	if status == "" {
-		respondError(w, r, http.StatusBadRequest, "invalid_request", "decision must be approve or reject")
+	snooze := request.Decision == "snooze"
+	if status == "" && !snooze {
+		respondError(w, r, http.StatusBadRequest, "invalid_request", "decision must be approve, reject or snooze")
 		return
 	}
 	request.Comment = strings.TrimSpace(request.Comment)
+	if snooze && (request.Comment == "" || len(request.Comment) > 1024) {
+		respondError(w, r, 400, "invalid_request", "A snooze reason of up to 1024 bytes is required")
+		return
+	}
+	if status == repository.ReviewApproved && server.identity != nil && request.Comment == "" {
+		respondError(w, r, 400, "invalid_request", "Provide a reason for this approval")
+		return
+	}
 	if status == repository.ReviewRejected && request.Comment == "" {
 		respondError(w, r, http.StatusBadRequest, "invalid_request", "a comment explaining the rejection is required")
 		return
@@ -815,6 +836,25 @@ func (server *apiServer) reviewRecommendation(w http.ResponseWriter, r *http.Req
 	var reviewed repository.RecommendationRecord
 	err = server.repository.InTransaction(r.Context(), func(ctx context.Context, tx repository.Transaction) error {
 		var reviewErr error
+		if hold, ok := tx.(interface {
+			ReviewHold(context.Context, string, time.Time, string, string) error
+		}); ok && server.protectAPI {
+			until := time.Time{}
+			if snooze {
+				until = server.now().UTC().Add(24 * time.Hour)
+			}
+			if e := hold.ReviewHold(ctx, id, until, principal.Username, request.Comment); e != nil {
+				return e
+			}
+			if snooze {
+				reviewed = record
+				reviewed.SnoozeUntil = &until
+				reviewed.CanSnooze = true
+				return tx.AppendAuditEvent(ctx, server.auditEvent(r, principal, "snooze", "recommendations/"+id, record.Namespace))
+			}
+		} else if snooze {
+			return repository.ErrInvalidReview
+		}
 		reviewed, reviewErr = tx.ReviewRecommendation(ctx, id, repository.ReviewDecision{
 			Status: status, Reviewer: truncate(principal.Username, 512), Comment: request.Comment, At: server.now(),
 		})
@@ -826,6 +866,8 @@ func (server *apiServer) reviewRecommendation(w http.ResponseWriter, r *http.Req
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		respondError(w, r, http.StatusNotFound, "not_found", "recommendation was not found")
+	case errors.Is(err, repository.ErrReviewHeld):
+		respondError(w, r, 409, "review_snoozed", "This review is snoozed. Reopen the details to see its deadline.")
 	case errors.Is(err, repository.ErrReviewConflict):
 		respondError(w, r, http.StatusConflict, "review_conflict", "the recommendation has already been reviewed")
 	case errors.Is(err, repository.ErrInvalidReview):
@@ -833,6 +875,10 @@ func (server *apiServer) reviewRecommendation(w http.ResponseWriter, r *http.Req
 	case err != nil:
 		server.repositoryFailure(w, r, "review recommendation", err)
 	default:
+		if snooze {
+			respondJSON(w, http.StatusOK, reviewed)
+			return
+		}
 		eventType := notify.RecommendationApproved
 		if status == repository.ReviewRejected {
 			eventType = notify.RecommendationRejected

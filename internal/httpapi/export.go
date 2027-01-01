@@ -80,8 +80,8 @@ func (server *apiServer) renderIntegrationMetrics(ctx context.Context, w io.Writ
 			record := latest[key]
 			replicas := record.Replicas
 			rates := server.pricer.Prices(ctx, record.Namespace)
-			current, _, priced := allocationCost(rates, record.CurrentCPURequestMilli, record.CurrentMemoryRequestBytes, replicas)
-			recommended, _, _ := allocationCost(rates, record.CPURequestMilli, record.MemoryRequestBytes, replicas)
+			current, _, priced := server.allocationCost(rates, record.CurrentCPURequestMilli, record.CurrentMemoryRequestBytes, replicas)
+			recommended, _, _ := server.allocationCost(rates, record.CPURequestMilli, record.MemoryRequestBytes, replicas)
 			if !priced {
 				continue
 			}

@@ -17,7 +17,11 @@ var ErrIdempotencyConflict = errors.New("idempotency key was already used for a 
 // RecommendationRecord is a stored recommendation with its provenance and
 // review state. The embedded Recommendation is the optimizer's immutable
 // output; review fields are the only mutable part of a record.
+var ErrReviewHeld = errors.New("review is snoozed until the reminder expires")
+
 type RecommendationRecord struct {
+	SnoozeUntil *time.Time `json:"snoozeUntil,omitempty"`
+	CanSnooze   bool       `json:"canSnooze,omitempty"`
 	optimizer.Recommendation
 	CreatedAt     time.Time  `json:"createdAt"`
 	CreatedBy     string     `json:"createdBy,omitempty"`

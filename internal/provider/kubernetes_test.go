@@ -177,3 +177,13 @@ func mustQuantity(t *testing.T, value string) resource.Quantity {
 	}
 	return quantity
 }
+
+func TestFilterDoesNotMatchHiddenReleaseID(t *testing.T) {
+	records := []map[string]any{{"cluster": "demo-kuberight", "name": "billing"}, {"cluster": "demo-kuberight", "name": "right-kuberight"}, {"cluster": "demo-kuberight", "namespace": "kuberight", "name": "monitor"}}
+	if got := filterAndSort(records, httpapi.CollectionQuery{Filter: "KubeRight"}); len(got) != 2 {
+		t.Fatalf("visible matches %v", got)
+	}
+	if got := filterAndSort(records, httpapi.CollectionQuery{Cluster: "demo-kuberight"}); len(got) != 3 {
+		t.Fatalf("cluster selection %v", got)
+	}
+}

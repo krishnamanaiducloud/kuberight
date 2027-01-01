@@ -8,10 +8,10 @@ Do not open a public issue for a suspected vulnerability. Use the repository's p
 
 ## Security model and trust boundary
 
-- KubeRight has **no in-app sign-in or API authorization**. Its API and dashboard are unauthenticated. The application does not validate bearer tokens, OIDC sessions, forwarded identity headers, Kubernetes `TokenReview`, or `SubjectAccessReview`; credentials supplied by a caller do not establish identity.
-- Treat every reachable instance as publicly accessible to callers on its network path. Do not expose the Service directly to an untrusted network. Restrict ingress at a trusted gateway, firewall, or equivalent network boundary, and use TLS there. A gateway that authenticates users must strip untrusted identity headers; KubeRight does not consume those headers or enforce per-user authorization.
+Default access is private and read-only. Enable PostgreSQL, native TLS and the protected identity profile for authenticated decisions. See [the identity guide](docs/identity.md).
+
 - The chart's default ingress NetworkPolicy denies pod ingress peers. This is a network control, not application authentication. Review the rendered policy and any Service, Route, Ingress, gateway, or cluster-specific policy before deployment. The OpenShift profile's Route has not been validated on a live OpenShift cluster as of 2026-12-13.
-- `/healthz`, `/readyz`, `/metrics`, dashboard assets, and API routes are unauthenticated. Keep metrics on a trusted network; optional recommendation metrics can expose workload labels and resource values.
+- `/healthz`, `/readyz`, `/metrics`, and dashboard assets are unauthenticated. Keep metrics on a trusted network; optional recommendation metrics can expose workload labels and resource values.
 - The Kubernetes ServiceAccount is intended for read-only inventory and discovery. `operationMode` supports `observe` and `recommend`, both read-only. Workload mutation/apply mode was removed. Review the chart RBAC for the selected scope; namespace scope is preferable when sufficient. Do not add write permissions to make recommendations work.
 - The chart applies container hardening defaults including non-root execution, dropped capabilities, `RuntimeDefault` seccomp, a read-only root filesystem, and resource limits. Validate these against the selected cluster and profile.
 - The release workflow contains tests, vulnerability checks, secret scanning, image scans, SBOM generation, architecture checks, signing, and attestations. These are evidence only when a successful workflow run exists for the exact reviewed revision and published artifacts.

@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { SessionContext } from '../session'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -70,6 +72,9 @@ function ReviewQueue({ title, description, namespace, scopeReady, status }: Appr
   const filter = params.get('q') ?? ''
   const [selected, setSelected] = useState<string>()
   const [checked, setChecked] = useState<Set<string>>(new Set())
+  const session = useContext(SessionContext)
+  const viewer = session?.role === "viewer"
+  const [reason,setReason] = useState('')
   const [rejecting, setRejecting] = useState(false)
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
@@ -91,7 +96,7 @@ function ReviewQueue({ title, description, namespace, scopeReady, status }: Appr
     const result: Outcome = { succeeded: 0, failures: [] }
     for (const id of checked) {
       try {
-        await api.post(`/api/v1/recommendations/${id}/review`, { decision, comment: decision === 'reject' ? comment.trim() : '' })
+        await api.post(`/api/v1/recommendations/${id}/review`, { decision, comment: decision === 'reject' ? comment.trim() : reason.trim() })
         void client.invalidateQueries({ queryKey: ['recommendation', id] })
         result.succeeded++
       } catch (error) {
@@ -146,7 +151,7 @@ function ReviewQueue({ title, description, namespace, scopeReady, status }: Appr
         customColumns={evidenceColumns}
         namespaceScope="required"
         onRowClick={(item) => setSelected(String(item.id))}
-        selection={status === 'pending' ? {
+        selection={!viewer && status === 'pending' ? {
           selected: checked,
           disabled: busy,
           onChange: (next) => {
@@ -173,6 +178,7 @@ function ReviewQueue({ title, description, namespace, scopeReady, status }: Appr
             {statuses.map((item) => <Tab key={item.value} value={item.value} label={item.label} />)}
           </Tabs>
         </Box>
+        {viewer && <Alert severity="info">Viewing only. An operator or administrator can review recommendations.</Alert>}
         {exportError && <Alert severity="info" sx={{ mb: 2 }} onClose={() => setExportError(undefined)}>{exportError}</Alert>}
         {outcome && (
           <Alert severity={uniqueFailures.length ? 'warning' : 'success'} sx={{ mb: 2 }} onClose={() => setOutcome(undefined)}>
@@ -183,7 +189,8 @@ function ReviewQueue({ title, description, namespace, scopeReady, status }: Appr
         {status === 'pending' && checked.size > 0 && (
           <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: 1, alignItems: { sm: 'center' }, mb: 2, p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
             <Typography sx={{ flexGrow: 1 }}>{checked.size} selected</Typography>
-            <Button variant="contained" color="success" disabled={busy} onClick={() => void review('approve')} startIcon={busy ? <CircularProgress size={16} /> : undefined}>Approve selected</Button>
+            {session?.protected && <TextField size="small" label="Approval reason" value={reason} onChange={e=>setReason(e.target.value)} required/>}
+            <Button variant="contained" color="success" disabled={busy || (session?.protected && !reason.trim())} onClick={() => void review('approve')} startIcon={busy ? <CircularProgress size={16} /> : undefined}>Approve selected</Button>
             <Button variant="outlined" color="error" disabled={busy} onClick={() => setRejecting(true)}>Reject selected</Button>
             <Button disabled={busy} onClick={() => setChecked(new Set())}>Clear</Button>
           </Stack>

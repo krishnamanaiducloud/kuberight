@@ -101,11 +101,13 @@ export function Overview() {
           </Card>
         ))}
         <Card>
+          <CardActionArea component={RouterLink} to="/savings" sx={{height: '100%'}}>
           <CardContent>
             <Stack direction="row" sx={{ justifyContent: 'space-between' }}><Typography color="text.secondary">Estimated monthly savings</Typography><SavingsOutlined color="secondary" /></Stack>
-            {query.isLoading ? <Skeleton width="60%" height={60} /> : <Typography variant="h3" sx={{ mt: 2 }}>{typeof value?.estimatedMonthlySavings === 'number' ? new Intl.NumberFormat(undefined, { style: 'currency', currency: value.currency ?? 'USD', maximumFractionDigits: 0 }).format(value.estimatedMonthlySavings) : '—'}</Typography>}
-            <Typography variant="caption" color="text.secondary">Estimate only; not realized billing savings</Typography>
+            {query.isLoading ? <Skeleton width="60%" height={60} /> : <Typography variant="h3" sx={{ mt: 2 }}>{typeof value?.estimatedMonthlySavings === 'number' ? new Intl.NumberFormat(undefined, { style: 'currency', currency: value.currency ?? 'USD' }).format(value.estimatedMonthlySavings) : '—'}</Typography>}
+            <Typography variant="caption" color="text.secondary">Review estimates and pricing assumptions</Typography>
           </CardContent>
+          </CardActionArea>
         </Card>
       </Box>
       {value?.health !== undefined || hotspots.data || hotspots.isError ? (

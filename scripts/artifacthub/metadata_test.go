@@ -87,7 +87,12 @@ func TestKubeRightCatalog(t *testing.T) {
 		t.Fatal("incomplete or unexpected chart identity")
 	}
 	check(release.Version, false)
-	check(release.AppVersion, true)
+	// New images live in kuberight-runtime. The matching chart tag must remain indexable.
+	if release.Version != release.AppVersion {
+		t.Fatal("chart and runtime must use the same version")
+	}
+	check(release.AppVersion, false)
+	check("0.1.0-rc.17", true)
 	for _, tag := range []string{"0.1.0-rc.13.1", "0.1.0-rc.14.2", "0.1.0-rc.100.10",
 		"0.1.0-rc.13.1+build", "0.1.0", "1.0.0", "10.1.0-rc.13", "0.1.0-rc.13-other"} {
 		check(tag, false)

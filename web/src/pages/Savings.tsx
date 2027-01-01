@@ -1,9 +1,10 @@
+import { PricingScenario } from './PricingScenario'
 import { Alert, Box, Card, CardContent, Chip, Skeleton, Typography } from '@mui/material'
 import type { SavingsSummary } from '../api'
 import { DataPage } from '../components/DataPage'
 import { formatCurrency } from '../format'
 
-const columns = ['stage', 'namespace', 'workload', 'container', 'replicas', 'currentMonthlyCost', 'recommendedMonthlyCost', 'theoreticalMonthlyChange', 'priceSource', 'verificationStatus', 'stale'] as const
+const columns = ['stage', 'namespace', 'workload', 'container', 'replicas', 'currentMonthlyCost', 'recommendedMonthlyCost', 'theoreticalMonthlyChange', 'priceSource', 'eligibilityReason', 'costUnavailableReason', 'verificationStatus', 'stale'] as const
 
 const stageLabels: Record<string, string> = {
   theoretical: 'Theoretical',
@@ -14,6 +15,14 @@ const stageLabels: Record<string, string> = {
 }
 
 const customColumns = {
+  eligibilityReason: {
+    label: 'Eligibility',
+    render: (row: Record<string, unknown>) => String(row.eligibilityReason || (row.approvable && !row.stale ? 'Eligible' : 'Review evidence')),
+  },
+  costUnavailableReason: {
+    label: 'Pricing issues',
+    render: (row: Record<string, unknown>) => String(row.costUnavailableReason || '—'),
+  },
   stage: {
     label: 'Lifecycle stage',
     render: (item: Record<string, unknown>) => {
@@ -59,6 +68,7 @@ function SummaryCards({ summary, loading }: { summary?: SavingsSummary; loading:
             {summary.verificationOutcomesTruncated ? ' Verification outcomes were conservatively undercounted because the outcome scan reached its limit.' : ''}
             {' '}Values are a lifecycle funnel, not additive totals.
           </Typography>
+          <PricingScenario summary={summary} />
         </>
       )}
     </Box>

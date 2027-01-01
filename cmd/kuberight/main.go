@@ -178,6 +178,19 @@ func main() {
 		}
 		dependencies.Provider = inventory
 	}
+	dependencies.ProtectAPI = true
+	dependencies.Demo = os.Getenv("KUBERIGHT_DEMO") == "true"
+	if file := os.Getenv("KUBERIGHT_IDENTITY_FILE"); file != "" {
+		if store == nil || dependencies.Demo || os.Getenv("KUBERIGHT_TLS_DIR") == "" {
+			logger.Error("sign-in requires TLS and PostgreSQL with demo disabled")
+			os.Exit(1)
+		}
+		dependencies.Identity, err = httpapi.NewIdentity(file, cfg.BasePath, store.Pool())
+		if err != nil {
+			logger.Error("identity settings or migration invalid")
+			os.Exit(1)
+		}
+	}
 	handler, err := httpapi.NewHandler(cfg, dependencies)
 	if err != nil {
 		logger.Error("API initialization failed", "error", err)
@@ -232,7 +245,11 @@ func main() {
 
 	logger.Info("starting KubeRight API", "address", cfg.ListenAddress, "version", httpapi.Version, "commit", httpapi.Commit, "mode", cfg.OperationMode,
 		"store", storeKind(store), "prometheus", cfg.PrometheusURL != "", "forecasting", forecast.EngineVersion, "costModel", cfg.CostConfigured())
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	serve := server.ListenAndServe
+	if dir := os.Getenv("KUBERIGHT_TLS_DIR"); dir != "" {
+		serve = func() error { return server.ListenAndServeTLS(dir+"/tls.crt", dir+"/tls.key") }
+	}
+	if err := serve(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("API server failed", "error", err)
 		os.Exit(1)
 	}
@@ -280,7 +297,7 @@ func migrateDatabase(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	defer store.Close()
-	if err := postgres.Migrate(ctx, store.Pool()); err != nil {
+	if err := postgres.MigratePortal(ctx, store.Pool()); err != nil {
 		return fmt.Errorf("apply database migrations: %w", err)
 	}
 	logger.Info("database schema is current", "version", postgres.LatestSchemaVersion)
@@ -319,7 +336,7 @@ func openStore(cfg config.Config, logger *slog.Logger) (*postgres.Store, error) 
 		return nil, err
 	}
 	if cfg.DatabaseMigrate {
-		if err := postgres.Migrate(ctx, store.Pool()); err != nil {
+		if err := postgres.MigratePortal(ctx, store.Pool()); err != nil {
 			store.Close()
 			return nil, fmt.Errorf("apply database migrations: %w", err)
 		}

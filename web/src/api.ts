@@ -33,10 +33,11 @@ export class ApiError extends Error {
   }
 }
 
-// KubeRight has no sign-in: requests carry no credentials of any kind.
+// Browser credentials stay in the HTTP-only session cookie.
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
   headers.set('Accept', 'application/json')
+  if (init?.method) headers.set('X-KubeRight-Request', '1')
   if (init?.body) headers.set('Content-Type', 'application/json')
 
   const response = await fetch(appUrl(path), { ...init, headers, credentials: 'same-origin' })
@@ -168,6 +169,8 @@ export type ReplicaEvents = {
 }
 
 export type RecommendationRecord = {
+  canSnooze?: boolean
+  snoozeUntil?: string
   id: string
   cluster?: string
   namespace: string
@@ -465,6 +468,9 @@ export type ForecastResponse = {
 }
 
 export type SavingsSummary = {
+  hoursPerMonth?: number
+  cpuCoreHour?: number
+  memoryGiBHour?: number
   theoreticalMonthlyChange: number
   recommendedMonthlyChange: number
   approvedMonthlyChange: number

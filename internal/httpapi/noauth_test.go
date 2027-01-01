@@ -11,8 +11,7 @@ import (
 	"github.com/kuberight/kuberight/internal/repository"
 )
 
-// KubeRight has no sign-in, like Goldilocks: every request is served, with
-// or without credentials, and nothing ever asks for them.
+// Compatibility tests for the unwrapped library handler. Production installs the session guard.
 func TestEveryRequestIsServedWithoutSignIn(t *testing.T) {
 	handler, err := NewHandler(fallbackConfig(), Dependencies{Repository: repository.NewMemory(100)})
 	if err != nil {

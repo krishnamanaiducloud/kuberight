@@ -1,6 +1,6 @@
 # Operations runbook
 
-This runbook covers the supplied release-candidate deployment. No availability SLO, RPO, RTO, or production support commitment has been established. KubeRight has no in-app sign-in or API authorization; restrict network access before exposing an instance to users. See [SECURITY.md](../SECURITY.md).
+Default access is private and read-only. Enable PostgreSQL, native TLS and the protected identity profile for authenticated decisions. See [the identity guide](identity.md).
 
 ## First response
 
@@ -29,7 +29,7 @@ Do not treat readiness as a security check. Correct the dependency, RBAC, networ
 
 ## Network access and authorization boundary
 
-KubeRight does not authenticate callers. A successful API request is not evidence that a user was authorized. Before exposing the application beyond a trusted development network, verify the actual gateway/firewall policy and confirm there is no alternate Service, Route, Ingress, or port-forward path around it. A gateway may authenticate users, but it must enforce its policy itself and must not rely on KubeRight to interpret forwarded identity headers. Restrict `/metrics` separately because optional recommendation metrics can include workload labels and sizing data.
+Default access is private and read-only. Enable PostgreSQL, native TLS and the protected identity profile for authenticated decisions. See [the identity guide](identity.md).
 
 For an inventory `403` or missing records, check the KubeRight ServiceAccount's Kubernetes RBAC and selected chart scope. The user identity of the HTTP caller is not evaluated by the application. Confirm expected read access and denied write access:
 
@@ -150,3 +150,13 @@ Never print secret data in an incident transcript. Kubernetes Secret updates inj
 ## Escalation evidence
 
 When filing a non-security issue, include sanitized command output, timestamps/time zone, cluster distribution/version, chart revision, image digest, selected profile, readiness JSON, request IDs, and minimal reproduction. Remove bearer tokens, Secret data, kubeconfigs, tenant names, workload samples, and other sensitive identifiers. Report security issues privately according to [SECURITY.md](../SECURITY.md).
+
+## Protected deployment recovery
+
+Use the [identity configuration](identity.md). Before upgrading, record the image digest, chart version, Helm revision and site-specific values in the private change record. Run pg_dump in custom format with a dedicated backup identity, encrypt it and restore into an independent empty database with pg_restore --exit-on-error. Compare recommendation IDs, payloads, review states and audit totals. Back up identity and TLS Secrets through the secret manager. Set database retention and scheduled restore drills with the DBA.
+
+PostgreSQL is external. During writer loss check readiness and expect protected requests to fail closed. Do not acknowledge decisions from cached reads. For manual failover, stop writes, fence the former writer and verify replication position and acceptable lag. Promote only the selected standby through your database controller, verify pg_is_in_recovery() is false and repoint the writer endpoint. Rotate the connection Secret and roll the application if the endpoint changed. Confirm the session, create one fresh test decision, read it through the second replica and reconcile the audit count. Rejoin the former primary only after resynchronization. Never permit concurrent writers.
+
+For rollbacks, isolate the network first if returning to a pre-identity version. Preserve DB schema version 8 and the additional portal tables. Run the migration hook on the forward upgrade. Review downtime separately for single instances. A port-forward selects a pod and can drop on replacement. Reconnect locally or use a real Service with a protected ingress for continuity tests.
+
+Monitor /readyz separately from /healthz. Scrape /metrics from trusted networks only. Alert on missing samples, HTTP 5xx, saturation, replication lag, certificate expiry and failed backups. Verify alert delivery locally. A NetworkPolicy manifest depends on an enforcing CNI.
