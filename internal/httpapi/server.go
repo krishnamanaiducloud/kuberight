@@ -492,6 +492,7 @@ func (server *apiServer) version(w http.ResponseWriter, r *http.Request) {
 	}
 	respondJSON(w, http.StatusOK, map[string]any{
 		"version": Version, "commit": Commit, "buildDate": BuildDate, "mode": server.config.OperationMode, "gitWrites": !server.demo && server.config.OperationMode == config.ModeApproval && server.gitops != nil, "scope": server.config.InventoryNamespace,
+		"recommendationStepSeconds": server.config.RecommendationStep.Seconds(), "maxQueryPoints": config.MaximumQueryPoints,
 	})
 }
 

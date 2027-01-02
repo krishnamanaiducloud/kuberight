@@ -11,7 +11,7 @@ import (
 
 // EngineVersion identifies the built-in models and selection rules. It
 // changes whenever their output would.
-const EngineVersion = "builtin-3"
+const EngineVersion = "builtin-4"
 
 const (
 	// minimumTraining is the shortest series any validation fold fits on.
@@ -72,21 +72,22 @@ func rejected(format string, values ...any) error {
 // run is one forecast: the chosen model's predictions and intervals and the
 // evidence for that choice.
 type run struct {
-	model                        string
-	baseline                     string
-	predictions                  []float64
-	lower, upper                 []float64
-	origins                      int
-	plan                         HistoryPlan
-	intervalWidth, intervalScore *float64
-	scores                       []candidateScore
-	calibration                  *Calibration
-	skill                        *float64
-	holdout                      *Score
-	fallback                     []string
-	daily                        int
-	weekly                       int
-	clipped                      int
+	model                           string
+	baseline                        string
+	predictions                     []float64
+	lower, upper                    []float64
+	origins                         int
+	partialSelection, scoredTargets int
+	plan                            HistoryPlan
+	intervalWidth, intervalScore    *float64
+	scores                          []candidateScore
+	calibration                     *Calibration
+	skill                           *float64
+	holdout                         *Score
+	fallback                        []string
+	daily                           int
+	weekly                          int
+	clipped                         int
 }
 
 type candidateScore struct {
@@ -111,10 +112,15 @@ func (engine *Engine) Forecast(ctx context.Context, request Request) (Response, 
 	if err != nil {
 		return Response{}, err
 	}
-	if request.Horizon > len(values) {
-		return Response{}, fmt.Errorf("%w: the horizon of %d steps is longer than the %d steps of usable history; KubeRight does not forecast further ahead than it has observed", ErrInsufficientHistory, request.Horizon, len(values))
+	if request.Horizon > len(values)-interpolated {
+		return Response{}, fmt.Errorf("%w: the horizon of %d steps is longer than the %d steps of usable history; KubeRight does not forecast further ahead than it has observed", ErrInsufficientHistory, request.Horizon, len(values)-interpolated)
 	}
-	result := forecastSeries(values, request.Horizon, interval, level)
+	result := forecastResource(values, request.Horizon, interval, level, request.Resource)
+	jitter, merged := irregularity(request.Timestamps, interval)
+	incomplete := interpolated > 0 || dropped > 0 || jitter > 0 || merged > 0
+	if incomplete {
+		result.calibration.Calibrated = false
+	}
 	now := engine.now().UTC()
 	response := Response{
 		Predictions: result.predictions, ConfidenceIntervals: make([]Interval, request.Horizon),
@@ -132,6 +138,8 @@ func (engine *Engine) Forecast(ctx context.Context, request Request) (Response, 
 	}
 	reason := ""
 	switch {
+	case incomplete:
+		reason = fmt.Sprintf("irregular history (%d missing slots, %d discarded slots, %d off-grid timestamps, %d same-slot merges). Only measured targets were scored", interpolated, dropped, jitter, merged)
 	case result.holdout == nil:
 		reason = "no complete independent evaluation horizon"
 	case result.holdout.WAPE == nil:
@@ -164,13 +172,13 @@ func (engine *Engine) Forecast(ctx context.Context, request Request) (Response, 
 		response.ConfidenceIntervals[index] = Interval{Lower: result.lower[index], Upper: result.upper[index]}
 	}
 	response.Validation = mustJSON(map[string]any{
-		"historyPlan": result.plan, "intervalScore": result.intervalScore, "meanAbsoluteIntervalWidth": result.intervalWidth,
+		"partialSelectionFolds": result.partialSelection, "selectionTargets": result.scoredTargets, "historyPlan": result.plan, "intervalScore": result.intervalScore, "meanAbsoluteIntervalWidth": result.intervalWidth,
 		"method": "rolling-origin", "origins": result.origins, "horizon": request.Horizon,
 		"selectedModel": result.model, "baselineModel": result.baseline, "skill": result.skill, "candidates": result.scores, "holdout": result.holdout,
 	})
 	response.Seasonality = mustJSON(map[string]any{"dailyPeriod": result.daily, "weeklyPeriod": result.weekly})
 	response.Anomalies = mustJSON(map[string]any{"method": fmt.Sprintf("training values beyond the median ± %.0f robust deviations are clipped for fitting; scores use the raw values", winsorizeMADs), "clipped": result.clipped})
-	response.DataQuality = mustJSON(map[string]any{"samples": len(values), "interpolated": interpolated, "dropped": dropped})
+	response.DataQuality = mustJSON(map[string]any{"samples": len(values), "observed": len(values) - interpolated, "offGrid": jitter, "merged": merged, "interpolated": interpolated, "dropped": dropped})
 	return response, nil
 }
 
@@ -207,10 +215,16 @@ func (engine *Engine) Backtest(ctx context.Context, request BacktestRequest) (Ba
 		}
 		cut := len(values) - origin*request.Horizon
 		train, future := values[:cut], values[cut:cut+request.Horizon]
+		if err := checkCoverage(train); err != nil {
+			return BacktestResponse{}, err
+		}
+		if measuredCount(train) < request.Horizon {
+			return BacktestResponse{}, fmt.Errorf("%w: too few measured training samples at origin %d", ErrInsufficientHistory, cut)
+		}
 		if !observed(future) {
 			return BacktestResponse{}, rejected("the evaluation window at index %d has missing observations", cut)
 		}
-		result := forecastSeries(train, request.Horizon, interval, level)
+		result := forecastResource(train, request.Horizon, interval, level, request.Resource)
 		reference := baselineFor(fillTraining(train), daily, weekly)(request.Horizon)
 		response.Origins = append(response.Origins, BacktestOrigin{
 			OriginIndex: cut, Model: result.model, Calibrated: result.calibration != nil && result.calibration.Calibrated,
@@ -306,8 +320,8 @@ func prepare(samples []float64, timestamps []time.Time, interval time.Duration) 
 		index = end
 	}
 	values = grid[start:]
-	if len(values) < minimumHistory {
-		return nil, 0, 0, fmt.Errorf("%w: only %d contiguous samples remain after the last gap longer than %d intervals; at least %d are required", ErrInsufficientHistory, len(values), interpolateSteps, minimumHistory)
+	if err := checkCoverage(values); err != nil {
+		return nil, 0, 0, err
 	}
 	return values, interpolated, start, nil
 }
@@ -416,6 +430,10 @@ func winsorize(values []float64) ([]float64, int) {
 // own partitions. Refit the chosen model through the latest observation only
 // after measuring the untouched horizon.
 func forecastSeries(values []float64, h int, interval time.Duration, level float64) run {
+	return forecastResource(values, h, interval, level, "cpu")
+}
+
+func forecastResource(values []float64, h int, interval time.Duration, level float64, resource string) run {
 	n := len(values)
 	plan := historyPlan(n, h, level)
 	result := run{daily: period(24*time.Hour, interval), weekly: period(7*24*time.Hour, interval), plan: plan}
@@ -425,13 +443,20 @@ func forecastSeries(values []float64, h int, interval time.Duration, level float
 	firstCalibration := plan.TrainingSamples + plan.SelectionFolds*h
 	for cut := plan.TrainingSamples; cut < firstCalibration; cut += h {
 		actual := values[cut : cut+h]
-		if observed(actual) {
+		// Keep the original lead times. Only selection may use a partial
+		// target block. Calibration and holdout still require every point.
+		count := measuredCount(actual)
+		if count*5 >= 4*h && measuredCount(values[:cut])*5 >= 4*cut {
+			if count < h {
+				result.partialSelection++
+			}
+			result.scoredTargets += count
 			train, _ := winsorize(fillTraining(values[:cut]))
 			selection = append(selection, fold{train, actual})
 		}
 	}
 	result.origins = len(selection)
-	result.plan.SelectionFolds = len(selection)
+	result.plan.SelectionFolds = len(selection) - result.partialSelection
 	result.plan.CalibrationFolds = 0
 	result.plan.EvaluationFolds = 0
 	if len(selection) == 0 {
@@ -464,15 +489,23 @@ func forecastSeries(values []float64, h int, interval time.Duration, level float
 	result.baseline = baselineName(oldest, result.daily, result.weekly)
 	var best model
 	bestMAE := math.Inf(1)
-	for _, candidate := range candidates(result.daily, result.weekly) {
+	models := candidates(result.daily, result.weekly)
+	if resource == "memory" {
+		models = append(models, model{name: "robust_memory_trend", minHistory: minimumTraining, fit: fitMemoryTrend})
+	}
+	for _, candidate := range models {
 		if candidate.minHistory > oldest {
 			continue
 		}
 		var actual, predicted []float64
 		for _, f := range selection {
 			prediction := clampZero(candidate.fit(f.train)(h))
-			actual = append(actual, f.actual...)
-			predicted = append(predicted, prediction...)
+			for lead, y := range f.actual {
+				if !math.IsNaN(y) {
+					actual = append(actual, y)
+					predicted = append(predicted, prediction[lead])
+				}
+			}
 		}
 		metrics := score(actual, predicted, predicted, predicted, predicted)
 		result.scores = append(result.scores, candidateScore{Model: candidate.name, MAE: metrics.MAE, RMSE: metrics.RMSE, WAPE: metrics.WAPE})
@@ -495,7 +528,7 @@ func forecastSeries(values []float64, h int, interval time.Duration, level float
 	result.plan.CalibrationFolds = len(errorsByOrigin)
 	// Do not promote a partially observed plan to capacity evidence just
 	// because its remaining residuals happen to support the requested rank.
-	qualified := len(selection) == validationOrigins && len(errorsByOrigin) == plan.CalibrationFolds &&
+	qualified := observed(values) && len(selection) == validationOrigins && len(errorsByOrigin) == plan.CalibrationFolds &&
 		len(errorsByOrigin) >= minimumCalibrationFolds && supportedTails(len(errorsByOrigin)*h, level)
 	var low, high []float64
 	method := "training differences only, insufficient disjoint calibration blocks"

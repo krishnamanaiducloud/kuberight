@@ -90,7 +90,7 @@ func TestMissingCalibrationDoesNotShiftSelection(t *testing.T) {
 	if err := json.Unmarshal(f.Validation, &v); err != nil {
 		t.Fatal(err)
 	}
-	if v.Plan.CalibrationFolds != 5 || v.Plan.SelectionFolds != 3 || v.Plan.EvaluationFolds != 1 || !reflect.DeepEqual(v.Candidates, forecastSeries(clean, h, time.Hour, .9).scores) {
+	if v.Plan.CalibrationFolds != 5 || v.Plan.SelectionFolds != 3 || v.Plan.EvaluationFolds != 1 || !reflect.DeepEqual(v.Candidates, forecastResource(clean, h, time.Hour, .9, req.Resource).scores) {
 		t.Fatalf("missing calibration data changed selection or disappeared: %+v", v)
 	}
 }

@@ -30,9 +30,11 @@ func TestSignalsCombineSeriesAndClassifyEvents(t *testing.T) {
 				{Labels: map[string]string{"replicaset": "web.api-old11"}, Samples: []metrics.Sample{{Timestamp: end, Value: float64(start.Add(-48 * time.Hour).Unix())}}},
 			}}, nil
 		case strings.Contains(query.Expression, "OOMKilled"):
-			return seriesAt(start, 10*time.Minute, 0, 0, 2, 0, 0, 0), nil
+			r := seriesAt(start, 10*time.Minute, 0, 0, float64(start.Unix()+1190), float64(start.Unix()+1190))
+			r.Series = append(r.Series, metrics.Series{Labels: map[string]string{"uid": "other"}, Samples: r.Series[0].Samples})
+			return r, nil
 		case strings.Contains(query.Expression, "restarts_total"):
-			return seriesAt(start, 10*time.Minute, 1, 0, 2, 0, 0, 0), nil
+			return seriesAt(start, 10*time.Minute, 0, 1, 2, 2, 2, 2), nil
 		case strings.Contains(query.Expression, "cfs_throttled"):
 			return metrics.RangeResult{}, metrics.ErrUpstream
 		case strings.Contains(query.Expression, "count(sum by (pod)"):
@@ -53,7 +55,7 @@ func TestSignalsCombineSeriesAndClassifyEvents(t *testing.T) {
 	if signals.Throttling != nil || signals.Replicas != nil || signals.Latency == nil || len(signals.CPU.Points) != 3 {
 		t.Fatalf("series: throttling=%v replicas=%v latency=%v", signals.Throttling, signals.Replicas, signals.Latency)
 	}
-	if len(signals.Warnings) != 3 || !strings.Contains(signals.Warnings[0], "throttling") || !strings.Contains(signals.Warnings[1], "throttledPeriods") || !strings.Contains(signals.Warnings[2], "throttledSeconds") || signals.Diagnostics["throttledSeconds"] != nil || signals.Diagnostics["rss"] == nil {
+	if len(signals.Warnings) != 4 || !strings.Contains(signals.Warnings[0], "throttling") || !strings.Contains(signals.Warnings[1], "throttledPeriods") || !strings.Contains(signals.Warnings[2], "throttledSeconds") || signals.Diagnostics["throttledSeconds"] != nil || signals.Diagnostics["rss"] == nil {
 		t.Fatalf("warnings=%v", signals.Warnings)
 	}
 	kinds := []string{}
@@ -66,8 +68,8 @@ func TestSignalsCombineSeriesAndClassifyEvents(t *testing.T) {
 	fake.mu.Lock()
 	queries := strings.Join(fake.expressions, "\n")
 	fake.mu.Unlock()
-	if !strings.Contains(queries, "kube_pod_container_status_last_terminated_timestamp") || !strings.Contains(queries, "time() - 600s") {
-		t.Fatalf("OOM timeline query must correlate the persistent reason with its timestamp and step: %s", queries)
+	if !strings.Contains(queries, "kube_pod_container_status_last_terminated_timestamp") || !strings.Contains(queries, "namespace,pod,container,uid") || strings.Contains(queries, "increase(kube_pod_container_status_restarts_total") {
+		t.Fatalf("OOM timeline query must correlate the persistent reason with its timestamp and pod UID: %s", queries)
 	}
 }
 
@@ -211,5 +213,23 @@ func TestThrottlingPeakIsReportedWithEvents(t *testing.T) {
 	events, err := NewSource(fake).Events(context.Background(), subject, Window{Duration: 24 * time.Hour, Step: 5 * time.Minute})
 	if err != nil || events.ThrottlingRatio != 0.03 || events.ThrottlingPeakRatio != 0.31 {
 		t.Fatalf("events=%#v err=%v", events, err)
+	}
+}
+
+func TestTerminationAtScrapeResolution(t *testing.T) {
+	t0 := time.Unix(1800000000, 0).UTC()
+	stamp := float64(t0.Unix())
+	s := Signals{Start: t0, End: t0.Add(time.Minute)}
+	counters := seriesAt(t0, 15*time.Second, 3, 3, 4, 4, 4)
+	reasons := seriesAt(t0, 15*time.Second, stamp-60, stamp-60, stamp+12, stamp+12, stamp+12)
+	s.addTerminations(counters, reasons)
+	if len(s.Events) != 1 || s.Events[0].Kind != EventOOMKill || s.Events[0].Count != 1 || !s.Events[0].Timestamp.Equal(t0.Add(12*time.Second)) {
+		t.Fatalf("lagged OOM: %+v", s.Events)
+	}
+	s.Events = nil
+	reasons.Series[0].Labels = map[string]string{"uid": "other-pod"}
+	s.addTerminations(counters, reasons)
+	if len(s.Events) != 2 {
+		t.Fatalf("unrelated UID must not hide restart: %+v", s.Events)
 	}
 }

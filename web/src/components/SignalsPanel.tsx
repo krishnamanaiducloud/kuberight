@@ -121,6 +121,10 @@ export function SignalsPanel({
     label: `${eventStyle[event.kind].label}${event.count && event.count > 1 ? ` ×${event.count}` : ''} at ${formatDate(event.timestamp)}`,
   }))
   const current = data.current
+  const kills = signals.events.reduce((n, event) => n + (event.kind === 'oom_kill' ? (event.count ?? 1) : 0), 0)
+  const throttled = stats(signals.throttling?.points.map((p) => p.value) ?? [])?.max
+  const lastCPU = signals.cpu.points.at(-1)?.timestamp
+  const lastMemory = signals.memory.points.at(-1)?.timestamp
   const plan = init && current ? startupPlan(current, cpu?.max ?? 0, memory?.max ?? 0) : undefined
   const cpuReferences: ChartReference[] = [
     ...(current?.cpuRequestMilli ? [{ label: 'Request', value: current.cpuRequestMilli }] : []),
@@ -141,6 +145,21 @@ export function SignalsPanel({
           <Typography variant="caption">
             {formatDate(signals.start)} – {formatDate(signals.end)} · {signals.step} steps · busiest matching replica
             per interval. Diagnostic selectors may include prior rollouts.
+          </Typography>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', my: 1 }}>
+            {kills > 0 && <Chip color="error" size="small" label={`OOM kills in range · ${kills}`} />}
+            {memory && current && current.memoryLimitBytes > 0 && memory.max >= current.memoryLimitBytes * 0.85 && (
+              <Chip color="warning" size="small" label={`High memory peak · ${ratio(memory.max, current.memoryLimitBytes)} of limit`} />
+            )}
+            <Chip
+              color={throttled !== undefined && throttled >= 0.05 ? 'warning' : 'default'}
+              size="small"
+              label={throttled === undefined ? 'CFS data unavailable' : `Peak throttled periods · ${percent(100 * throttled)}`}
+            />
+          </Stack>
+          <Typography variant="body2">
+            Last CPU sample · {lastCPU ? formatDate(lastCPU) : 'unavailable'} · Last working set ·{' '}
+            {lastMemory ? formatDate(lastMemory) : 'unavailable'}
           </Typography>
           <TableContainer>
             <Table size="small" aria-label="Demand percentiles">

@@ -484,3 +484,24 @@ func TestRiskScoreFollowsCategory(t *testing.T) {
 		t.Fatal(windowLabel(1000, 300, 1))
 	}
 }
+
+func TestPodHPAUsesReportedDemandAndClampsBothCounts(t *testing.T) {
+	reported := int32(146)
+	in := Input{Container: "main", CPURequestsMilli: 60, HPA: &HPAContext{TargetCPUUtilization: 60, MinReplicas: 1, MaxReplicas: 3, CurrentReplicas: 3, ReportedCPUUtilization: &reported}, Pod: &PodContext{Containers: []ContainerResources{{Name: "main", CPURequestMilli: 60}, {Name: "helper", CPURequestMilli: 10}}, InitContainers: []InitContainer{{ContainerResources: ContainerResources{Name: "startup", CPURequestMilli: 200}}, {ContainerResources: ContainerResources{Name: "native", CPURequestMilli: 5}, Sidecar: true}}}}
+	r := hpaImpact(in, 1, 135)
+	if r == nil || r.CurrentUtilization != 146 || r.ProjectedUtilization != 73 || r.CurrentDesiredReplicas != 3 || r.ProjectedReplicas != 3 || r.UnboundedReplicas != 4 || !strings.Contains(r.Detail, "75m to 150m") {
+		t.Fatalf("pod demand or bounds: %+v", r)
+	}
+	reported = 0
+	if r := hpaImpact(in, 90, 135); r.CurrentDesiredReplicas != 1 || r.ProjectedReplicas != 1 || r.ProjectedUtilization != 0 {
+		t.Fatalf("reported zero: %+v", r)
+	}
+	in.HPA.ReportedCPUUtilization = nil
+	if hpaImpact(in, 90, 135) != nil {
+		t.Fatal("container mean cannot stand in for the pod")
+	}
+	in.HPA.ContainerMetric = true
+	if r := hpaImpact(in, 90, 135); r.CurrentUtilization != 150 || r.ProjectedUtilization != 66.7 || r.CurrentDesiredReplicas != 3 {
+		t.Fatalf("container target: %+v", r)
+	}
+}

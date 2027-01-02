@@ -170,3 +170,25 @@ func TestVPAControlPrecedence(t *testing.T) {
 		t.Fatalf("wildcard Off must apply: cpu=%v memory=%v", cpu, memory)
 	}
 }
+
+func TestActiveCPURejectsWrongTargetAndStaleStatus(t *testing.T) {
+	u := int32(146)
+	h := &autoscalingv2.HorizontalPodAutoscaler{Status: autoscalingv2.HorizontalPodAutoscalerStatus{
+		Conditions:     []autoscalingv2.HorizontalPodAutoscalerCondition{{Type: autoscalingv2.ScalingActive, Status: corev1.ConditionTrue}},
+		CurrentMetrics: []autoscalingv2.MetricStatus{{Type: autoscalingv2.ResourceMetricSourceType, Resource: &autoscalingv2.ResourceMetricStatus{Name: corev1.ResourceCPU, Current: autoscalingv2.MetricValueStatus{AverageUtilization: &u}}}},
+	}}
+	if activeCPU(h, "") != &u || activeCPU(h, "main") != nil {
+		t.Fatal("wrong metric matched")
+	}
+	h.Status.Conditions[0].Status = corev1.ConditionFalse
+	if activeCPU(h, "") != nil {
+		t.Fatal("inactive scaling status used")
+	}
+	h.Status.Conditions[0].Status = corev1.ConditionTrue
+	old := int64(1)
+	h.Generation = 2
+	h.Status.ObservedGeneration = &old
+	if activeCPU(h, "") != nil {
+		t.Fatal("previous generation used")
+	}
+}

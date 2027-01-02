@@ -199,6 +199,7 @@ func (provider *KubernetesProvider) applyHPA(ctx context.Context, spec *httpapi.
 				spec.HPAUtilizationBased = true
 				if metric.Resource.Target.AverageUtilization != nil {
 					details.TargetCPUUtilization = *metric.Resource.Target.AverageUtilization
+					details.Container = ""
 				}
 			case metric.Type == autoscalingv2.ContainerResourceMetricSourceType && metric.ContainerResource != nil &&
 				metric.ContainerResource.Name == corev1.ResourceCPU && metric.ContainerResource.Target.Type == autoscalingv2.UtilizationMetricType:
@@ -210,6 +211,7 @@ func (provider *KubernetesProvider) applyHPA(ctx context.Context, spec *httpapi.
 			}
 		}
 		if details.TargetCPUUtilization > 0 {
+			details.ReportedCPUUtilization = activeCPU(hpa, details.Container)
 			spec.HPA = details
 		}
 	}
@@ -313,4 +315,29 @@ func vpaControl(policies []any, container string) (cpu bool, memory bool) {
 		}
 	}
 	return cpu, memory
+}
+
+// Do not use a stale status after a spec change or a failed metrics read.
+func activeCPU(h *autoscalingv2.HorizontalPodAutoscaler, container string) *int32 {
+	if h.Status.ObservedGeneration != nil && *h.Status.ObservedGeneration != h.Generation {
+		return nil
+	}
+	active := false
+	for _, condition := range h.Status.Conditions {
+		if condition.Type == autoscalingv2.ScalingActive {
+			active = condition.Status == corev1.ConditionTrue
+		}
+	}
+	if !active {
+		return nil
+	}
+	for _, metric := range h.Status.CurrentMetrics {
+		if r := metric.Resource; container == "" && metric.Type == autoscalingv2.ResourceMetricSourceType && r != nil && r.Name == corev1.ResourceCPU {
+			return r.Current.AverageUtilization
+		}
+		if r := metric.ContainerResource; container != "" && metric.Type == autoscalingv2.ContainerResourceMetricSourceType && r != nil && r.Container == container && r.Name == corev1.ResourceCPU {
+			return r.Current.AverageUtilization
+		}
+	}
+	return nil
 }

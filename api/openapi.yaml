@@ -1688,6 +1688,10 @@ components:
         version: { type: string }
         commit: { type: string }
         buildDate: { type: string }
+        gitWrites: { type: boolean }
+        scope: { type: string }
+        recommendationStepSeconds: { type: number, minimum: 0 }
+        maxQueryPoints: { type: integer, minimum: 2 }
         mode:
           $ref: "#/components/schemas/OperationMode"
 
@@ -3622,19 +3626,19 @@ components:
           minimum: 1
           maximum: 288
           default: 24
-          description: Maximum 288 steps at 5m, 168 at 15m or 1h and 90 at 24h.
+          description: Maximum 288 steps at 5m, 168 at 1m, 15m or 1h and 90 at 24h.
         step:
           type: string
-          enum: ["5m", "15m", "1h", "24h"]
+          enum: ["1m", "5m", "15m", "1h", "24h"]
           default: "1h"
           description: |
-            Forecast resolution. Use `5m` for up to 24 hours at five-minute resolution. Use `15m` with one or two steps to predict 15 or 30 minutes ahead.
+            Forecast resolution. Use `1m` with 3, 10, 30 or 60 steps for short forecasts. Use `5m` for up to 24 hours at five-minute resolution. Use `15m` with one or two steps to predict 15 or 30 minutes ahead.
             `24h` forecasts daily mean CPU and daily peak
             memory for 30- and 90-day horizons; it needs at least 48 days of
             Prometheus history and no fewer days than the horizon.
         window:
           type: string
-          description: Go duration from 48h to 720h at 5m, 15m or 1h steps, or to 4320h at 24h steps. Defaults to KUBERIGHT_FORECAST_WINDOW at 5m, 15m or 1h steps and to twice the horizon (at least 48 days) at 24h steps.
+          description: At 1m use 48h (default) through 167h. Go duration from 48h to 720h at 5m, 15m or 1h steps, or to 4320h at 24h steps. Defaults to KUBERIGHT_FORECAST_WINDOW at 5m, 15m or 1h steps and to twice the horizon (at least 48 days) at 24h steps.
         confidenceLevel:
           type: number
           enum: [0.8, 0.9, 0.95]

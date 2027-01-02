@@ -75,11 +75,12 @@ type InitContainerSpec struct {
 
 // HPASpec is a HorizontalPodAutoscaler that scales on CPU utilization.
 type HPASpec struct {
-	Name                 string `json:"name"`
-	MinReplicas          int32  `json:"minReplicas"`
-	MaxReplicas          int32  `json:"maxReplicas"`
-	TargetCPUUtilization int32  `json:"targetCpuUtilization"`
-	CurrentReplicas      int32  `json:"currentReplicas"`
+	Name                   string `json:"name"`
+	MinReplicas            int32  `json:"minReplicas"`
+	MaxReplicas            int32  `json:"maxReplicas"`
+	TargetCPUUtilization   int32  `json:"targetCpuUtilization"`
+	CurrentReplicas        int32  `json:"currentReplicas"`
+	ReportedCPUUtilization *int32 `json:"-"`
 	// Container is set when the HPA targets one container's utilization.
 	Container string `json:"container,omitempty"`
 }
@@ -145,7 +146,7 @@ func (spec WorkloadSpec) hpaContext(container string) *optimizer.HPAContext {
 	}
 	return &optimizer.HPAContext{
 		MinReplicas: spec.HPA.MinReplicas, MaxReplicas: spec.HPA.MaxReplicas, TargetCPUUtilization: spec.HPA.TargetCPUUtilization,
-		CurrentReplicas: spec.HPA.CurrentReplicas, ContainerMetric: spec.HPA.Container != "",
+		CurrentReplicas: spec.HPA.CurrentReplicas, ContainerMetric: spec.HPA.Container != "", ReportedCPUUtilization: spec.HPA.ReportedCPUUtilization,
 	}
 }
 

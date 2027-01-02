@@ -1,5 +1,10 @@
 # Integration evidence
 
+## Container metrics and autoscalers
+
+The timeline joins restart counters with timestamped OOM terminations by pod incarnation. Provide the pod UID, pod, namespace and container labels on kube-state-metrics. Repeated last-termination samples count once. The latest reported reason can omit earlier kills between observations. Do not treat an absent series as a healthy result. CPU Resource projections include regular and restartable sidecars. ContainerResource targets only the named container. Check ScalingActive and observed generation before trusting the controller reading.
+
+
 ## Sizing integrations
 
 Kubernetes discovery checks version and the advertised resize subresource. The dashboard never tests a resize by performing one. VPA targets are read per container for comparison, including Off mode. Goldilocks requires a corresponding VPA. HPA state depends on resource metrics. Missing CFS, memory, run queue, node or start time series remain unavailable. No causal traffic, latency or cloud billing claim follows from utilization alone.

@@ -110,8 +110,8 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 		{name: "memory", unit: "bytes", expression: MemoryExpression(subject, window.Step), required: true},
 		{name: "throttling", unit: "ratio", expression: ThrottlingRatioExpression(subject, window.Step)},
 		{name: "replicas", unit: "pods", expression: ReplicasExpression(subject, window.Step)},
-		{name: "restarts", unit: "count", expression: "sum(increase(kube_pod_container_status_restarts_total{" + subject.selector() + "}[" + promDuration(window.Step) + "]))"},
-		{name: "oom", unit: "count", expression: OOMEventsExpression(subject, window.Step)},
+		{name: "restarts", unit: "count", expression: "max by(namespace,pod,container,uid) (kube_pod_container_status_restarts_total{" + subject.selector() + "})"},
+		{name: "oom", unit: "seconds", expression: oomTimestamps(subject)},
 	}
 	if latency != "" {
 		queries = append(queries, &query{name: "latency", unit: "seconds", expression: latency.Render(subject)})
@@ -154,6 +154,7 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 	wait.Wait()
 
 	series := map[string]*Series{}
+	counters := map[string]metrics.RangeResult{}
 	for _, item := range queries {
 		if item.err != nil {
 			if item.required {
@@ -163,6 +164,10 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 			continue
 		}
 		signals.Warnings = append(signals.Warnings, item.result.Warnings...)
+		if item.name == "restarts" || item.name == "oom" {
+			counters[item.name] = item.result
+			continue
+		}
 		converted := toSeries(item.name, item.unit, item.result)
 		if len(converted.Points) > 0 || item.required {
 			series[item.name] = &converted
@@ -180,36 +185,7 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 	}
 	signals.Throttling, signals.Replicas, signals.Latency = series["throttling"], series["replicas"], series["latency"]
 
-	oomAt := map[time.Time]int64{}
-	oomSeriesAvailable := series["oom"] != nil
-	if oom := series["oom"]; oom != nil {
-		for _, point := range oom.Points {
-			oomAt[point.Timestamp] = int64(math.Round(math.Max(point.Value, 0)))
-		}
-	}
-	if !oomSeriesAvailable {
-		for _, event := range signals.Events {
-			if event.Kind == EventRestart {
-				signals.Warnings = append(signals.Warnings, "timestamped termination-reason data is unavailable; restart events could not be classified as OOM or non-OOM")
-				break
-			}
-		}
-	}
-	if restarts := series["restarts"]; restarts != nil {
-		for _, point := range restarts.Points {
-			count := int64(math.Round(point.Value))
-			if count < 1 {
-				continue
-			}
-			oomCount := min(count, oomAt[point.Timestamp])
-			if oomCount > 0 {
-				signals.Events = append(signals.Events, Event{Timestamp: point.Timestamp, Kind: EventOOMKill, Count: oomCount})
-			}
-			if restartCount := count - oomCount; restartCount > 0 {
-				signals.Events = append(signals.Events, Event{Timestamp: point.Timestamp, Kind: EventRestart, Count: restartCount})
-			}
-		}
-	}
+	signals.addTerminations(counters["restarts"], counters["oom"])
 	if subject.Kind == "Deployment" {
 		rollouts, err := source.Rollouts(ctx, subject, start, end)
 		if err != nil {
@@ -218,6 +194,9 @@ func (source *Source) Signals(ctx context.Context, subject Subject, window Windo
 		signals.Events = append(signals.Events, rollouts...)
 	}
 	sort.SliceStable(signals.Events, func(left, right int) bool {
+		if signals.Events[left].Timestamp.Equal(signals.Events[right].Timestamp) {
+			return signals.Events[left].Kind < signals.Events[right].Kind
+		}
 		return signals.Events[left].Timestamp.Before(signals.Events[right].Timestamp)
 	})
 	return signals, nil
@@ -342,4 +321,70 @@ func ThrottlingPeakExpression(subject Subject, lookback, step time.Duration) str
 
 func throttlingMaxExpression(subject Subject, lookback, step time.Duration) string {
 	return "max_over_time((" + ThrottlingRatioExpression(subject, step) + ")[" + promDuration(lookback) + ":" + promDuration(step) + "])"
+}
+
+// A step as short as one scrape cannot reliably contain two counter
+// observations. Keep the raw counter and the last OOM timestamp per UID.
+// The timestamp can first appear several scrapes after the actual kill.
+func oomTimestamps(subject Subject) string {
+	sel := subject.selector()
+	group := "max by(namespace,pod,container,uid) "
+	return group + "(kube_pod_container_status_last_terminated_timestamp{" + sel + "}) and (" + group + "(kube_pod_container_status_last_terminated_reason{" + sel + ",reason=\"OOMKilled\"}) == 1)"
+}
+
+func (s *Signals) addTerminations(restarts, oom metrics.RangeResult) {
+	type identity struct{ pod, uid string }
+	key := func(r metrics.Series) identity { return identity{r.Labels["pod"], r.Labels["uid"]} }
+	// A persistent reason can span many steps. Count each timestamp once
+	// and match only a counter change for this same pod incarnation.
+	times := map[identity][]time.Time{}
+	type bucket struct {
+		at   time.Time
+		kind string
+	}
+	counts := map[bucket]int64{}
+	for _, r := range oom.Series {
+		id := key(r)
+		var last int64
+		for _, pt := range r.Samples {
+			stamp := int64(pt.Value)
+			if stamp <= last || stamp < s.Start.Unix() || stamp > s.End.Unix() || stamp > pt.Timestamp.Unix() {
+				continue
+			}
+			last = stamp
+			at := time.Unix(stamp, 0).UTC()
+			times[id] = append(times[id], at)
+			counts[bucket{at, EventOOMKill}]++
+		}
+	}
+	unknown := false
+	for _, r := range restarts.Series {
+		available := times[key(r)]
+		for i, pt := range r.Samples {
+			if i == 0 {
+				continue
+			}
+			prev := r.Samples[i-1]
+			n := int64(pt.Value) - int64(prev.Value)
+			if n <= 0 {
+				continue
+			}
+			// KSM observes the counter and reason on the same scrape. Allow
+			// the timestamp to predate the previous evaluation during scrape lag.
+			for n > 0 && len(available) > 0 && !available[0].After(pt.Timestamp) {
+				n--
+				available = available[1:]
+			}
+			if n > 0 && !pt.Timestamp.Before(s.Start) && !pt.Timestamp.After(s.End) {
+				counts[bucket{pt.Timestamp, EventRestart}] += n
+				unknown = true
+			}
+		}
+	}
+	if unknown {
+		s.Warnings = append(s.Warnings, "Some restarts have no matching timestamped OOM evidence. Their cause is unknown.")
+	}
+	for b, count := range counts {
+		s.Events = append(s.Events, Event{Timestamp: b.at, Kind: b.kind, Count: count})
+	}
 }

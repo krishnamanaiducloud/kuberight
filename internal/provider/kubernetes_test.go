@@ -8,6 +8,7 @@ import (
 	"github.com/kuberight/kuberight/internal/httpapi"
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -185,5 +186,24 @@ func TestFilterDoesNotMatchHiddenReleaseID(t *testing.T) {
 	}
 	if got := filterAndSort(records, httpapi.CollectionQuery{Cluster: "demo-kuberight"}); len(got) != 3 {
 		t.Fatalf("cluster selection %v", got)
+	}
+}
+
+func TestTerminalJobHealthUsesConditions(t *testing.T) {
+	for _, test := range []struct {
+		kind          batchv1.JobConditionType
+		active        corev1.ConditionStatus
+		state, health string
+	}{
+		{batchv1.JobComplete, corev1.ConditionTrue, "Completed", "healthy"},
+		{batchv1.JobFailed, corev1.ConditionTrue, "Failed", "degraded"},
+		{batchv1.JobComplete, corev1.ConditionFalse, "Pending", "degraded"},
+		{batchv1.JobSuspended, corev1.ConditionTrue, "Suspended", "suspended"},
+	} {
+		record := map[string]any{"readyReplicas": 0, "desiredReplicas": 1, "health": "degraded"}
+		setJobState(record, batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: test.kind, Status: test.active}}})
+		if record["jobState"] != test.state || record["health"] != test.health || record["readyReplicas"] != 0 || record["desiredReplicas"] != 1 {
+			t.Fatalf("%s: %v", test.kind, record)
+		}
 	}
 }

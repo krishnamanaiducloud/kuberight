@@ -1,3 +1,7 @@
+# 0.1.0-rc.20.1 local candidate
+
+The stress candidate is under local evaluation. No public certification is claimed. The KSV-0125 registry warning remains visible. Rescan the final immutable release image and verify both signatures before promotion. Installation examples target the candidate. Verify registry availability and the exact version on Artifact Hub before use.
+
 # 0.1.0-rc.19.1 release checks
 
 Keep KSV-0125 visible for the Docker Hub publisher. It is a registry policy finding. Check the actual repository, both immutable digests and the pinned public key independently before trusting the release. No scanner suppression was added. Verify the timestamped release evidence for image and source results.

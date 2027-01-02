@@ -42,6 +42,7 @@ import { rowsFor, type Inventory } from './sizing'
 type WorkloadDetailRecord = Inventory & {
   desiredReplicas?: number
   readyReplicas?: number
+  jobState?: string
   health?: string
   cluster?: string
 }
@@ -203,7 +204,7 @@ export function WorkloadDetail() {
               <Chip
                 size="small"
                 variant="outlined"
-                label={`${workload.readyReplicas ?? 0}/${workload.desiredReplicas ?? 0} ready`}
+                label={workload.jobState ?? `${workload.readyReplicas ?? 0}/${workload.desiredReplicas ?? 0} ready`}
                 color={workload.health === 'healthy' ? 'success' : 'warning'}
               />
             )}

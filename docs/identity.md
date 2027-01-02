@@ -1,5 +1,10 @@
 # Identity and safe access
 
+## Stress-test access
+
+Keep recommend mode enabled. Reading HPA status does not require a new write permission. A CPU HPA needs a working resource metrics API. Metrics Server is a cluster administrator prerequisite for this test and is separate from the KubeRight chart. Prometheus is still required for historical sizing. Use synthetic data with demo identity only in an isolated test environment.
+
+
 ## Write boundaries
 
 Review records and exports require the appropriate application role. A pull request additionally requires non-demo approval mode, an explicit request, approved evidence and a configured provider. Local administrators still lack Kubernetes write verbs. Never grant pods/resize merely to show API discovery.

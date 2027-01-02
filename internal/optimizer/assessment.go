@@ -504,40 +504,76 @@ func schedulingCheck(input Input, values sizing) Check {
 	return Check{"Scheduling", CheckFail, fmt.Sprintf("no schedulable node fits the pod (%s CPU, %s memory); the largest node offers %s CPU and %s memory", CPUQuantity(cpu), MemoryQuantity(memory), CPUQuantity(largestCPU), MemoryQuantity(largestMemory))}
 }
 
-// hpaImpact projects the replica count a CPU-utilization HPA would choose
-// with the new request, using mean usage as the utilization numerator.
+// hpaImpact holds demand constant and changes only the selected request.
+// CPU Resource uses the requests of all regular and restartable containers.
+// One-shot init containers and RuntimeClass overhead are not HPA demand.
 func hpaImpact(input Input, meanCPU float64, recommendedRequest int64) *HPAImpact {
 	hpa := input.HPA
 	if hpa == nil || hpa.TargetCPUUtilization <= 0 || input.CPURequestsMilli <= 0 || recommendedRequest <= 0 {
 		return nil
 	}
 	current := max(hpa.CurrentReplicas, 1)
-	currentUtilization := meanCPU / float64(input.CPURequestsMilli) * 100
-	projectedUtilization := meanCPU / float64(recommendedRequest) * 100
+	before, after := float64(input.CPURequestsMilli), float64(recommendedRequest)
+	whole := false
+	if !hpa.ContainerMetric && input.Pod != nil {
+		include := func(c ContainerResources) bool {
+			if c.Name == input.Container {
+				return true
+			}
+			if c.CPURequestMilli <= 0 {
+				return false
+			}
+			whole = true
+			before += float64(c.CPURequestMilli)
+			after += float64(c.CPURequestMilli)
+			return true
+		}
+		for _, c := range input.Pod.Containers {
+			if !include(c) {
+				return nil
+			}
+		}
+		for _, c := range input.Pod.InitContainers {
+			if c.Sidecar && !include(c.ContainerResources) {
+				return nil
+			}
+		}
+	}
+	currentUtilization := meanCPU / before * 100
+	source := "historical mean CPU"
+	if reported := hpa.ReportedCPUUtilization; reported != nil && *reported >= 0 {
+		currentUtilization = float64(*reported)
+		source = "HPA-reported CPU"
+	} else if whole {
+		// The selected container's history cannot tell us the pod average.
+		return nil
+	}
+	projectedUtilization := currentUtilization * before / after
 	desired := func(utilization float64) int32 {
-		return int32(math.Ceil(float64(current) * utilization / float64(hpa.TargetCPUUtilization)))
+		return int32(min(float64(math.MaxInt32), math.Ceil(float64(current)*utilization/float64(hpa.TargetCPUUtilization))))
+	}
+	bound := func(n int32) int32 {
+		n = max(n, hpa.MinReplicas)
+		if hpa.MaxReplicas > 0 {
+			n = min(n, hpa.MaxReplicas)
+		}
+		return n
 	}
 	unbounded := desired(projectedUtilization)
-	projected := unbounded
-	if hpa.MinReplicas > 0 {
-		projected = max(projected, hpa.MinReplicas)
-	}
-	if hpa.MaxReplicas > 0 {
-		projected = min(projected, hpa.MaxReplicas)
-	}
+	projected := bound(unbounded)
 	impact := &HPAImpact{
 		TargetUtilization: hpa.TargetCPUUtilization, CurrentUtilization: math.Round(currentUtilization*10) / 10,
 		ProjectedUtilization: math.Round(projectedUtilization*10) / 10, CurrentReplicas: current,
-		CurrentDesiredReplicas: max(desired(currentUtilization), hpa.MinReplicas), ProjectedReplicas: projected, UnboundedReplicas: unbounded,
+		CurrentDesiredReplicas: bound(desired(currentUtilization)), ProjectedReplicas: projected, UnboundedReplicas: unbounded,
 		MinReplicas: hpa.MinReplicas, MaxReplicas: hpa.MaxReplicas,
-		Approximate: !hpa.ContainerMetric && input.Pod != nil && len(input.Pod.Containers) > 1,
+		Approximate: whole,
 	}
-	impact.Detail = fmt.Sprintf("average utilization moves from %.0f%% to %.0f%% of the request against a %d%% target; the HPA would run about %d replicas instead of %d", impact.CurrentUtilization, impact.ProjectedUtilization, hpa.TargetCPUUtilization, projected, impact.CurrentDesiredReplicas)
+	impact.Detail = fmt.Sprintf("%s utilization moves from %.0f%% to %.0f%% of the request against a %d%% target; the HPA would run about %d replicas instead of %d", source, impact.CurrentUtilization, impact.ProjectedUtilization, hpa.TargetCPUUtilization, projected, impact.CurrentDesiredReplicas)
 	if hpa.MaxReplicas > 0 && unbounded > hpa.MaxReplicas {
 		impact.Detail += fmt.Sprintf("; it would need %d, above maxReplicas %d, so capacity could run out", unbounded, hpa.MaxReplicas)
 	}
 	if impact.Approximate {
-		impact.Detail += "; the HPA measures the whole pod, so this projection assumes the other containers' utilization is unchanged"
+		impact.Detail += fmt.Sprintf("; whole-pod CPU requests %.0fm to %.0fm at constant demand", before, after)
 	}
 	return impact
 }
@@ -722,6 +758,9 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 
 	meanCPU, _ := stats.Mean(input.CPUSamplesMilli)
 	assessment.Autoscaling.HPA = hpaImpact(input, meanCPU, values.cpuRequest)
+	if input.HPA != nil && assessment.Autoscaling.HPA == nil {
+		assessment.StatusReasons = append(assessment.StatusReasons, "CPU scaling projection unavailable. Check the active HPA reading and CPU requests for all targeted containers.")
+	}
 	switch {
 	case input.Autoscaling.KEDAEnabled && input.Autoscaling.HPAUtilizationBased:
 		assessment.Autoscaling.KEDA = "KEDA scales on CPU utilization here, so the request change moves its scaling decisions like an HPA"
@@ -774,6 +813,14 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 	valid := validity(input, fact.trends, fact.regularSpikes, cv)
 	assessment.ValidFor, assessment.ValidForSeconds = valid.String(), int64(valid/time.Second)
 
+	// A killed allocation may never appear in a scrape. Even a higher
+	// proposed limit cannot establish safety from censored demand.
+	if input.ObservedOOMKills > 0 {
+		assessment.Checks = append(assessment.Checks, Check{
+			Name: "OOM recovery", Status: CheckFail,
+			Detail: "A failed allocation can exceed the sampled peak. Treat these values as estimates only. Verify memory under representative load and collect a clean window before approval.",
+		})
+	}
 	// Verdict.
 	failed := 0
 	for _, check := range assessment.Checks {
@@ -791,6 +838,9 @@ func assess(input Input, values sizing, fact facts) *Assessment {
 	if assessment.OutOfSample.Performed && !assessment.OutOfSample.Passed {
 		failed++
 		assessment.StatusReasons = append(assessment.StatusReasons, "held-back test: "+assessment.OutOfSample.Detail)
+	}
+	if input.HPA != nil && assessment.Autoscaling.HPA == nil && values.cpuRequest != input.CPURequestsMilli {
+		failed++
 	}
 	if hpa := assessment.Autoscaling.HPA; hpa != nil && hpa.MaxReplicas > 0 && hpa.UnboundedReplicas > hpa.MaxReplicas {
 		failed++

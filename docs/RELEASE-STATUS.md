@@ -1,3 +1,7 @@
+# 0.1.0-rc.20.1 local candidate
+
+The stress candidate is under local evaluation. No public certification is claimed. The KSV-0125 registry warning remains visible. Rescan the final immutable release image and verify both signatures before promotion. Installation examples target the candidate. Verify registry availability and the exact version on Artifact Hub before use.
+
 # Release status
 
 ## 0.1.0-rc.19.1

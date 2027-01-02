@@ -2,8 +2,8 @@ apiVersion: v2
 name: kuberight
 description: Kubernetes-native resource recommendation platform
 type: application
-version: 0.1.0-rc.19.1
-appVersion: "0.1.0-rc.19.1"
+version: 0.1.0-rc.20.1
+appVersion: "0.1.0-rc.20.1"
 kubeVersion: ">=1.35.0-0"
 home: https://github.com/krishnamanaiducloud/kuberight
 sources:
@@ -27,11 +27,13 @@ annotations:
       url: https://github.com/krishnamanaiducloud/kuberight/blob/main/docs/PRODUCTION-READINESS.md
   artifacthub.io/images: |
     - name: kuberight
-      image: docker.io/mohankrishna999/kuberight-runtime:0.1.0-rc.19.1
+      image: docker.io/mohankrishna999/kuberight-runtime:0.1.0-rc.20.1
   artifacthub.io/changes: |
-    - kind: added
-      description: Show container evidence, effective scheduling, scoped forecasts and what-if costs.
-    - kind: changed
-      description: Require approval mode for explicit Git proposals and keep cluster access read-only.
     - kind: fixed
-      description: Account for ordered native sidecars, VPA targets, absent samples and rollback limits.
+      description: Compare rising memory trends on measured targets and flag gaps, stale readings and low confidence.
+    - kind: fixed
+      description: Bound both replica estimates and use the active HPA reading with all long-running CPU requests.
+    - kind: fixed
+      description: Use timestamped OOM records per pod UID and retain confirmed kills with short usage histories.
+    - kind: changed
+      description: Show sampling times, memory peaks and throttling beside demand. Offer only supported usage windows.

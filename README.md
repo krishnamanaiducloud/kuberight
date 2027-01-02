@@ -6,6 +6,22 @@ Starting with 0.1.0-rc.17 the runtime image uses `docker.io/mohankrishna999/kube
 
 KubeRight is a Kubernetes resource-inventory and right-sizing project. It is a single Go service that serves the API, the React dashboard, recommendations, diagnostics, and a built-in forecasting engine, installed with a Helm chart or standalone manifests. It needs only an existing Prometheus.
 
+
+## Reading pressure and forecast evidence in 0.1.0-rc.20.1
+
+In Forecasting, choose memory and a 3, 10, 30 or 60 minute horizon with one-minute steps. Compare the predicted direction with recent working set. A rising line is a reason to investigate. Check the held-out error and the sample counts before acting.
+
+A gap longer than three slots resets the usable history. The retained window needs at least 48 measured slots, 80% coverage and at least as many observations as forecast steps. A stale last reading or too little evidence can prevent a forecast. Short gaps retain their elapsed time. Only measured targets count toward model selection. Incomplete or irregular data caps confidence at 30% and cannot justify a capacity change. The confidence score measures evidence quality. It does not give the probability of a correct prediction.
+
+**After an OOM kill**, treat displayed sizes as estimates. A failed allocation may exceed every sampled peak. A confirmed kill blocks approval even when coverage is otherwise sufficient. Review allocation failures and memory usage under representative load, then collect a clean window before approving a change. Incomplete data still blocks approval.
+
+Check the selected window and last sample times before using a percentile. CPU is the busiest matching replica's rate over at least two minutes. Working set uses the highest sample in the step. Short peaks can fall between scrapes. A 15-second chart and a one-minute recommendation can therefore differ. For Prometheus scraping every 15 seconds, a one-minute recommendation step keeps several observations per bucket. Short lookbacks are useful for diagnosis. Do not reduce requests until the coverage checks pass.
+
+The demand panel shows the peak share of throttled CFS periods and highlights a working set that reached 85% of the current memory limit. This is a review threshold. Only a timestamped OOM termination proves a kill on the timeline. KubeRight reports a missing series as unavailable. Jobs use their terminal conditions for health. A completed Job can have zero active pods. Job cost at continuous utilization is a scenario. Actual cost depends on duration and run frequency.
+
+For a CPU utilization HPA, compare the active controller reading with both request totals. Changing one request changes the denominator. The estimate keeps demand fixed and applies both replica bounds. It cannot predict stabilization delays, pending pods or additional metrics. Check the actual HPA and its events before a rollout. All scenarios are advisory.
+
+
 ## Review a multi-container workload
 
 Open **Workloads**, choose a namespace and select a controller. The filters distinguish multiple containers, init-driven scheduling and Kubernetes native sidecars. Expand **Reserved capacity** for totals over every matching page in the authorized scope. Jobs have no continuous reservation in that breakdown.
@@ -21,13 +37,13 @@ The default `--set operationMode=recommend` permits role-authorized review recor
 
 KubeRight compares Kubernetes requests with Prometheus usage. It forecasts resource demand and estimates how a change may affect monthly cost. Workload changes stay in your deployment process. A recorded approval alone changes no workload.
 
-The chart, appVersion and Linux amd64 production image use `0.1.0-rc.19.1`. Use Kubernetes 1.35 or newer, Helm 3.8+ or Helm 4, and an existing Prometheus with cAdvisor and kube-state-metrics for historical evidence. Confirm the target with `kubectl config current-context`. The default ServiceAccount reads only its namespace. Cluster-wide visibility requires permission to install the chart's read-only ClusterRole and binding.
+The chart, appVersion and Linux amd64 production image use `0.1.0-rc.20.1`. Use Kubernetes 1.35 or newer, Helm 3.8+ or Helm 4, and an existing Prometheus with cAdvisor and kube-state-metrics for historical evidence. Confirm the target with `kubectl config current-context`. The default ServiceAccount reads only its namespace. Cluster-wide visibility requires permission to install the chart's read-only ClusterRole and binding.
 
 ### Start with a single replica
 
 ```sh
 helm upgrade --install kuberight oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.19.1 -n kuberight --create-namespace --wait --timeout 5m
+  --version 0.1.0-rc.20.1 -n kuberight --create-namespace --wait --timeout 5m
 kubectl -n kuberight port-forward svc/kuberight 8080:8080
 ```
 
@@ -36,7 +52,7 @@ Open [Overview](http://localhost:8080/overview), [Workloads](http://localhost:80
 ### Select platform and replica profiles
 
 ```sh
-helm pull oci://registry-1.docker.io/mohankrishna999/kuberight --version 0.1.0-rc.19.1 --untar
+helm pull oci://registry-1.docker.io/mohankrishna999/kuberight --version 0.1.0-rc.20.1 --untar
 bash kuberight/profiles/install.sh --list
 bash kuberight/profiles/install.sh right playground --profile kind --profile single --profile demo --render
 ```
@@ -102,7 +118,7 @@ See [Helm chart publishing](docs/helm-publishing.md) for maintainer steps.
 ```sh
 helm upgrade --install kuberight \
   oci://registry-1.docker.io/mohankrishna999/kuberight \
-  --version 0.1.0-rc.19.1 --namespace kuberight --create-namespace
+  --version 0.1.0-rc.20.1 --namespace kuberight --create-namespace
 ```
 
 Before deployment, review the [production readiness report](docs/PRODUCTION-READINESS.md)

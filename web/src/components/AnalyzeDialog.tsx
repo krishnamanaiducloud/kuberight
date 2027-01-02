@@ -1,3 +1,4 @@
+import { useRecommendationWindow } from '../recommendationWindows'
 import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -53,7 +54,7 @@ function TargetResult({ target }: { target: Target }) {
 export function AnalyzeDialog({ open, onClose, namespace, workload }: AnalyzeDialogProps) {
   const client = useQueryClient()
   const [profile, setProfile] = useState('balanced')
-  const [usageWindow, setUsageWindow] = useState('168h')
+  const { windows, usageWindow, setUsageWindow } = useRecommendationWindow()
   const [targets, setTargets] = useState<Target[]>([])
   const [running, setRunning] = useState(false)
   const [loadError, setLoadError] = useState<string>()
@@ -129,10 +130,7 @@ export function AnalyzeDialog({ open, onClose, namespace, workload }: AnalyzeDia
                 {['conservative', 'balanced', 'aggressive'].map((name) => <ToggleButton key={name} value={name} sx={{ textTransform: 'capitalize' }}>{name}</ToggleButton>)}
               </ToggleButtonGroup>
               <TextField select size="small" label="Usage window" value={usageWindow} onChange={(event) => setUsageWindow(event.target.value)} sx={{ minWidth: 180 }}>
-                <MenuItem value="72h">Last 3 days</MenuItem>
-                <MenuItem value="168h">Last 7 days</MenuItem>
-                <MenuItem value="336h">Last 14 days</MenuItem>
-                <MenuItem value="720h">Last 30 days</MenuItem>
+                {windows.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
               </TextField>
             </Stack>
             {loadError && <Alert severity="error">{loadError}</Alert>}

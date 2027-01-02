@@ -17,6 +17,10 @@ func TestForecastFiveMinuteBudget(t *testing.T) {
 	}{{72, 200}, {144, 200}, {288, 200}, {289, 400}, {2161, 400}} {
 		t.Run(fmt.Sprint(c.horizon), func(t *testing.T) {
 			source := healthyUsage(900)
+			// A current grid must include the most recently completed bucket.
+			for i := range source.history.CPU.Points {
+				source.history.CPU.Points[i].Timestamp = fixedNow.Truncate(5 * time.Minute).Add(time.Duration(i-899) * 5 * time.Minute)
+			}
 			forecaster := &fakeForecaster{}
 			api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source, Forecaster: forecaster})
 			payload := fmt.Sprintf(`{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","resource":"cpu","horizon":%d,"step":"5m"}`, c.horizon)
@@ -178,5 +182,36 @@ func TestForecastBudgetAfterLongGap(t *testing.T) {
 				t.Fatal(ev)
 			}
 		})
+	}
+}
+
+func TestMinuteForecastRejectsStaleAndReportsPartialHistory(t *testing.T) {
+	for _, h := range []int{3, 10, 30, 60} {
+		source := healthyUsage(300)
+		original := source.history.Memory.Points
+		source.history.Memory.Points = nil
+		for i, p := range original {
+			if i%11 == 5 {
+				continue
+			}
+			p.Timestamp = fixedNow.Truncate(time.Minute).Add(time.Duration(i-299) * time.Minute)
+			p.Value = float64(40+i) * (1 << 20)
+			source.history.Memory.Points = append(source.history.Memory.Points, p)
+		}
+		api := newTestAPI(t, nil, Dependencies{Provider: fakeInventory{spec: checkoutSpec()}, Usage: source, Forecaster: forecast.NewEngine(1)})
+		payload := fmt.Sprintf(`{"namespace":"shop","kind":"Deployment","workload":"checkout","container":"api","resource":"memory","horizon":%d,"step":"1m"}`, h)
+		res, body := api.do(t, http.MethodPost, "/api/v1/forecasts", "alice", payload)
+		if res.Code != 200 || body["step"] != "1m0s" || len(body["forecast"].([]any)) != h {
+			t.Fatalf("h=%d status %d %v", h, res.Code, body["error"])
+		}
+		diag := body["diagnostics"].(map[string]any)
+		if diag["confidence"].(float64) > .3 || diag["dataQuality"].(map[string]any)["interpolated"].(float64) == 0 {
+			t.Fatal(diag)
+		}
+		source.history.Memory.Points = source.history.Memory.Points[:len(source.history.Memory.Points)-1]
+		res, body = api.do(t, http.MethodPost, "/api/v1/forecasts", "alice", payload)
+		if res.Code != 422 || body["forecast"] != nil || body["error"].(map[string]any)["code"] != "insufficient_history" {
+			t.Fatal("stale data presented as current")
+		}
 	}
 }

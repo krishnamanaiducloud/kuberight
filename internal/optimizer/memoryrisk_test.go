@@ -49,6 +49,10 @@ func TestMemoryRiskDoesNotPredictWithoutDefensibleEvidence(t *testing.T) {
 		{name: "restart boundary", mutate: func(input *Input) { input.ObservedContainerRestarts = 1 }, status: "history_discontinuous"},
 		{name: "recent rollout", mutate: func(input *Input) { input.RecentRollout = true }, status: "history_discontinuous"},
 		{name: "incomplete replica coverage", mutate: func(input *Input) { input.ReplicaCoverage = &ReplicaCoverage{Complete: false} }, status: "insufficient_data"},
+		{name: "oom with incomplete coverage", mutate: func(input *Input) {
+			input.ObservedOOMKills = 1
+			input.ReplicaCoverage = &ReplicaCoverage{Complete: false}
+		}, status: "oom_observed"},
 		{name: "recent oom", mutate: func(input *Input) { input.ObservedOOMKills = 1 }, status: "oom_observed"},
 	}
 	for _, test := range tests {

@@ -1,5 +1,16 @@
 # Pricing, safety and forecasting
 
+## Stress validation in the local 0.1.0-rc.20.1 candidate
+
+**After an OOM kill**, treat displayed sizes as estimates. A failed allocation may exceed every sampled peak. A confirmed kill blocks approval even when coverage is otherwise sufficient. Review allocation failures and memory usage under representative load, then collect a clean window before approving a change. Incomplete data still blocks approval.
+
+Check the selected window and last sample times before using a percentile. CPU is the busiest matching replica's rate over at least two minutes. Working set uses the highest sample in the step. Short peaks can fall between scrapes. A 15-second chart and a one-minute recommendation can therefore differ. For Prometheus scraping every 15 seconds, a one-minute recommendation step keeps several observations per bucket. Short lookbacks are useful for diagnosis. Do not reduce requests until the coverage checks pass.
+
+The demand panel shows the peak share of throttled CFS periods and highlights a working set that reached 85% of the current memory limit. This is a review threshold. Only a timestamped OOM termination proves a kill on the timeline. KubeRight reports a missing series as unavailable. Jobs use their terminal conditions for health. A completed Job can have zero active pods. Job cost at continuous utilization is a scenario. Actual cost depends on duration and run frequency.
+
+For a CPU utilization HPA, compare the active controller reading with both request totals. Changing one request changes the denominator. The estimate keeps demand fixed and applies both replica bounds. It cannot predict stabilization delays, pending pods or additional metrics. Check the actual HPA and its events before a rollout. All scenarios are advisory.
+
+
 ## Container sizing and workload impact
 
 KubeRight uses the busiest matching replica of each named container per interval for sizing. It never divides pod demand among containers. Scrape windows can smooth peaks. Only live advice with matching identity, generation, fingerprint, role, current resources, adequate evidence and an eligible decision enters the combined projection. Other containers keep their template settings. Refresh the page after a rollout. The table may show older decisions for reference. A pod budget or a combined QoS change prevents automatic substitution.
@@ -24,6 +35,6 @@ Theoretical, eligible, approved, externally observed and verified estimates over
 
 Use Workloads to inspect history, replica completeness, recent changes, throttling, restarts, OOM history and autoscalers. Review the recommendation's recorded percentile, policy bounds, confidence, hold reasons and evidence window. A short or incomplete series can conceal an infrequent peak. A JVM heap, initialization burst, sidecar or batch run needs representative coverage. Treat unknown telemetry as unknown. Synthetic inputs are self-reported and cannot establish live UID verification.
 
-Forecasting uses the built-in time-series engine with a user-selected resource, horizon, confidence level and step. At least 48 observations and sufficient holdout history are required. Data gaps can shorten the usable window. Review training, model selection, held-out error and intervals before extrapolating. See [forecast validation](forecast-validation.md). Forecast intervals express uncertainty under model assumptions. They are unsuitable as a guarantee or automatic capacity decision.
+Forecasting uses the built-in time-series engine with a user-selected resource, horizon, confidence level and step. Require at least 48 measured slots, 80% retained coverage and one horizon of measured history. Memory additionally compares a median pairwise slope over up to 96 recent training slots. A selection block with at least 80% measured targets may contribute at its original lead times. Only the training prefix can be interpolated. Missing calibration or evaluation targets cannot establish reliability. A partial forecast remains advisory with confidence at most 30%. Review training, model selection, held-out error and intervals before extrapolating. See [forecast validation](forecast-validation.md). Forecast intervals express uncertainty under model assumptions. They are unsuitable as a guarantee or automatic capacity decision.
 
 Approve after confirming workload identity, team ownership, policy, resource quotas and the maintenance window. Snooze defers a pending decision for 24 hours in PostgreSQL. Export reviewed changes through GitOps. Check the resulting rollout, availability and pressure signals. Retain the previous manifest and revert in version control if regressions appear.

@@ -26,6 +26,7 @@ import { PageHeader } from './PageHeader'
 // at least as many days of Prometheus history (48 at minimum).
 const defaultHorizon = { label: '24 hours', horizon: 24, step: '1h' }
 const horizons = [
+  ...[3, 10, 30, 60].map((minutes) => ({ label: String(minutes) + ' minutes (1 min steps)', horizon: minutes, step: '1m' })),
   { label: '15 minutes', horizon: 1, step: '15m' },
   { label: '30 minutes', horizon: 2, step: '15m' },
   { label: '1 hour', horizon: 1, step: '1h' },
@@ -70,7 +71,10 @@ export function Forecasting({ title, description }: { title: string; description
   const request = result?.resource === 'cpu' ? current?.cpuRequestMilli : current?.memoryRequestBytes
   const limit = result?.resource === 'cpu' ? current?.cpuLimitMilli : current?.memoryLimitBytes
   const upper = Math.max(...(result?.forecast.map((p) => p.upper) ?? [0]))
+  const quality = result?.diagnostics.dataQuality
+  const partial = result?.diagnostics.validation?.partialSelectionFolds ?? 0
   const holdout = result?.diagnostics.validation?.holdout
+  const limited = result && (result.diagnostics.confidence <= 0.3 || !holdout || result.diagnostics.fallbackUsed)
   const format = result?.unit === 'bytes' ? formatBytes : formatMillicores
   const forecastPoints =
     result?.forecast.map((point) => ({ time: Date.parse(point.timestamp), value: point.value })) ?? []
@@ -167,7 +171,7 @@ export function Forecasting({ title, description }: { title: string; description
       )}
       {!result && !mutation.error && (
         <Alert severity="info">
-          Choose five-minute steps to examine shorter changes over 6, 12 or 24 hours. Hourly forecasts reach a week.
+          Choose one-minute steps for the next 3, 10, 30 or 60 minutes. At least 48 measured points are required. Hourly forecasts reach a week.
           Daily forecasts require at least 48 days of history. KubeRight holds out recent observations when evaluating
           forecasts. Forecasts are advisory and never change recommendations or workloads.
         </Alert>
@@ -214,6 +218,20 @@ export function Forecasting({ title, description }: { title: string; description
                   .
                 </Typography>
               )}
+              {quality && (
+                <Alert severity={limited ? 'warning' : 'info'} sx={{ mb: 2 }}>
+                  <strong>{limited ? 'Insufficient evidence for capacity changes' : 'Sampling quality'}</strong>
+                  <Typography variant="body2">
+                    {quality.observed} of {quality.samples} slots measured in the retained history.{' '}
+                    {quality.interpolated} missing, {quality.offGrid} off-grid timestamps, {quality.merged} same-slot merges
+                    and {quality.dropped} earlier slots discarded. Gaps are filled for training only.
+                  </Typography>
+                  {partial > 0 && <Typography variant="body2">
+                    {partial} incomplete comparison windows contributed measured targets only. They cannot establish calibration.
+                  </Typography>}
+                  {!holdout && <Typography variant="body2">No complete independent evaluation window is available.</Typography>}
+                </Alert>
+              )}
               {current && (
                 <Alert
                   sx={{ mb: 1 }}
@@ -246,7 +264,7 @@ export function Forecasting({ title, description }: { title: string; description
                   {result.evidence.observedPoints} of {result.evidence.expectedPoints} observations present,{' '}
                   {result.evidence.missingSlots} missing. The latest uninterrupted history has{' '}
                   {result.evidence.contiguousPoints} observations. It can support {result.evidence.selectionFolds}{' '}
-                  selection, {result.evidence.calibrationFolds} calibration and {result.evidence.evaluationFolds}{' '}
+                  complete selection, {result.evidence.calibrationFolds} calibration and {result.evidence.evaluationFolds}{' '}
                   evaluation periods.
                   {(!result.evidence.minimumCalibrationSamples ||
                     result.evidence.contiguousPoints < result.evidence.minimumCalibrationSamples) && (

@@ -63,9 +63,10 @@ export function Impact({ w, rows, latest, selected, now }: Props) {
               {request(next.cpu.effective * r, next.memory.effective * r)}
             </Typography>
             <Typography variant="body2">
-              Monthly estimate · {price(current)} → {price(next)}
+              {w.kind.includes('Job') ? 'Continuous-run equivalent per month' : 'Monthly estimate'} · {price(current)} → {price(next)}
             </Typography>
             <Typography variant="body2">
+              {w.kind.includes('Job') && 'Actual costs depend on completed runs and durations. '}
               {rates?.hours ?? '—'} hours · {rates?.source || 'no price source'} · excludes billing and bin-packing
               savings
             </Typography>

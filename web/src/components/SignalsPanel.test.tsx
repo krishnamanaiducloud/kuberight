@@ -22,6 +22,7 @@ describe('SignalsPanel', () => {
           cpu: series('cpu', (index) => 200 + index * 10), memory: series('memory', () => 3e8), throttling: series('throttling', (index) => index * 0.01),
           events: [{ timestamp: new Date(start + 1_800_000).toISOString(), kind: 'oom_kill', count: 2 }], warnings: [],
         },
+        current: { memoryLimitBytes: 330000000 },
         correlations: { cpuThrottling: 0.97 },
         insights: [{ severity: 'critical', title: 'Containers were OOM-killed', detail: '2 OOM kill(s) in the window.' }],
         latencyConfigured: false,
@@ -33,6 +34,10 @@ describe('SignalsPanel', () => {
     expect(screen.getByRole('group', { name: 'Event legend' })).toBeInTheDocument()
     expect(screen.getByText('CPU ↔ throttling: r = 0.97')).toBeInTheDocument()
     expect(screen.getByText('OOM kill ×2')).toBeInTheDocument()
+    expect(screen.getByText('OOM kills in range · 2')).toBeInTheDocument()
+    expect(screen.getByText('High memory peak · 91% of limit')).toBeInTheDocument()
+    expect(screen.getByText('Peak throttled periods · 11%')).toBeInTheDocument()
+    expect(screen.getByText(/Last CPU sample/)).toBeInTheDocument()
     expect(screen.getAllByText('CPU throttling').length).toBeGreaterThan(0)
     // One marker per chart: CPU, throttling, and memory.
     expect(container.querySelectorAll('circle[fill="#d03b3b"]')).toHaveLength(3)

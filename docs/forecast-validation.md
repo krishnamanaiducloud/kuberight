@@ -2,6 +2,10 @@
 
 Use this procedure from the repository root in WSL2 or Linux. The offline steps need Git, Python 3.10 or later, the Go version in `go.mod` and the project's Go modules. A source archive without Git history can run the synthetic checks. For the RC15 comparison use a full checkout containing commit `9e5854d7b86b6a9c8a6b9608e53febbbafe15989`. Live measurement additionally needs a read-only Prometheus connection on loopback, with kubelet and kube-state-metrics series. The collector never changes a workload.
 
+## Recheck incomplete histories
+
+Run `go test -count=1 ./internal/forecast ./internal/httpapi` to exercise missing slots, irregular timestamps, freshness and the short memory horizons. For real replays, freeze the training observations and compare predictions with later measured values by their original lead times. Record both the measured and planned target counts. Never compress time or fill missing labels. Exclude incomplete target windows from formal calibration and strict backtest scores. Report exploratory partial-window errors separately.
+
 ## Check the harness
 
 ```sh

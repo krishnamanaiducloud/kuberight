@@ -54,7 +54,7 @@ func main() {
 		if e != nil {
 			return -1
 		}
-		if path == "v1/version" && !bytes.Contains(raw, []byte("0.1.0-rc.19.1")) {
+		if path == "v1/version" && !bytes.Contains(raw, []byte("0.1.0-rc.20.1")) {
 			return -2
 		}
 		return res.StatusCode

@@ -326,6 +326,7 @@ func (provider *KubernetesProvider) workloads(ctx context.Context, requestedName
 		for index := range jobs {
 			item := &jobs[index]
 			r := workloadRecord(provider.clusterID, "Job", item.ObjectMeta, int32Value(item.Spec.Parallelism), item.Status.Active, item.Spec.Template.Spec, item.Spec)
+			setJobState(r, item.Status)
 			if item.Status.StartTime != nil && item.Status.CompletionTime != nil {
 				r["durationSeconds"] = item.Status.CompletionTime.Sub(item.Status.StartTime.Time).Seconds()
 			}
@@ -608,4 +609,33 @@ func page(records []map[string]any, pageNumber, pageSize int) []map[string]any {
 		end = len(records)
 	}
 	return records[start:end]
+}
+
+// A completed Job normally has zero active pods. Keep both actual active
+// count and parallelism for future scheduling estimates.
+func setJobState(record map[string]any, status batchv1.JobStatus) {
+	for _, c := range status.Conditions {
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch c.Type {
+		case batchv1.JobFailed:
+			record["jobState"] = "Failed"
+			record["health"] = "degraded"
+			return
+		case batchv1.JobComplete:
+			record["jobState"] = "Completed"
+			record["health"] = "healthy"
+			return
+		case batchv1.JobSuspended:
+			record["jobState"] = "Suspended"
+			record["health"] = "suspended"
+			return
+		}
+	}
+	if status.Active > 0 {
+		record["jobState"] = "Running"
+	} else {
+		record["jobState"] = "Pending"
+	}
 }

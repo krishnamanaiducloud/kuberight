@@ -445,7 +445,9 @@ test('forecasts the selected resource for a workload container and horizon', asy
       confidenceLevel: 0.95, warning: 'Advisory forecast.',
       evidence: { observedPoints: 2, expectedPoints: 336, missingSlots: 334, contiguousPoints: 2,
         minimumSelectionSamples: 216, minimumCalibrationSamples: 576, selectionFolds: 0, calibrationFolds: 0, evaluationFolds: 0 },
-      diagnostics: { model: 'fixture-model', modelVersion: 'test', fallbackUsed: false, fallbackReasons: [], confidence: 0.9, warning: '' },
+      diagnostics: { model: 'fixture-model', modelVersion: 'test', fallbackUsed: false, fallbackReasons: [], confidence: 0.3, warning: '',
+        dataQuality: { observed: 56, samples: 60, interpolated: 4, dropped: 0, offGrid: 2, merged: 0 },
+        validation: { partialSelectionFolds: 2, selectionTargets: 22 } },
     } })
   })
 
@@ -470,7 +472,11 @@ test('forecasts the selected resource for a workload container and horizon', asy
   await expect(page.getByText('Model: fixture-model')).toBeVisible()
   await expect(page.getByText(/The recent history cannot establish interval calibration/)).toBeVisible()
   await expect(page.getByText(/334 missing/)).toBeVisible()
-  for (const [label, horizon, step] of [['6 hours (5 min steps)', 72, '5m'], ['12 hours (5 min steps)', 144, '5m'], ['24 hours (5 min steps)', 288, '5m'], ['15 minutes', 1, '15m'], ['30 minutes', 2, '15m'], ['1 hour', 1, '1h']] as const) {
+  await expect(page.getByText('Insufficient evidence for capacity changes')).toBeVisible()
+  await expect(page.getByText(/56 of 60 slots measured/)).toBeVisible()
+  await expect(page.getByText(/2 incomplete comparison windows/)).toBeVisible()
+  await expect(page.getByText('Confidence 30%')).toBeVisible()
+  for (const [label, horizon, step] of [['3 minutes (1 min steps)', 3, '1m'], ['10 minutes (1 min steps)', 10, '1m'], ['30 minutes (1 min steps)', 30, '1m'], ['60 minutes (1 min steps)', 60, '1m'], ['6 hours (5 min steps)', 72, '5m'], ['12 hours (5 min steps)', 144, '5m'], ['24 hours (5 min steps)', 288, '5m'], ['15 minutes', 1, '15m'], ['30 minutes', 2, '15m'], ['1 hour', 1, '1h']] as const) {
     await page.getByRole('combobox', { name: 'Horizon' }).click()
     await page.getByRole('option', { name: label, exact: true }).click()
     await forecast.click()

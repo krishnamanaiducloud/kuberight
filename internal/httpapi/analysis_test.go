@@ -409,7 +409,8 @@ func TestVerifierPassesOverApprovedRecommendations(t *testing.T) {
 
 func TestGenerateUsesAssessmentContext(t *testing.T) {
 	spec := checkoutSpec()
-	spec.HPA = &HPASpec{Name: "checkout", MinReplicas: 2, MaxReplicas: 10, TargetCPUUtilization: 70, CurrentReplicas: 3}
+	reported := int32(71)
+	spec.HPA = &HPASpec{Name: "checkout", MinReplicas: 2, MaxReplicas: 10, TargetCPUUtilization: 70, CurrentReplicas: 3, ReportedCPUUtilization: &reported}
 	spec.InitContainers = []InitContainerSpec{
 		{ContainerSpec: ContainerSpec{Name: "migrate", CPURequestMilli: 100}},
 		{ContainerSpec: ContainerSpec{Name: "proxy", CPURequestMilli: 50, MemoryRequestBytes: 64 << 20}, Sidecar: true},
@@ -436,6 +437,9 @@ func TestGenerateUsesAssessmentContext(t *testing.T) {
 	}
 	if assessment["forecast"].(map[string]any)["source"] != "ml" || assessment["autoscaling"].(map[string]any)["hpa"] == nil {
 		t.Fatalf("forecast and HPA context missing: %v", assessment)
+	}
+	if assessment["autoscaling"].(map[string]any)["hpa"].(map[string]any)["currentUtilization"] != float64(71) {
+		t.Fatal("HPA reported utilization did not reach the assessment")
 	}
 	if workload := assessment["workload"].(map[string]any); workload["approximate"] == true {
 		t.Fatalf("the pod template was supplied: %v", workload)

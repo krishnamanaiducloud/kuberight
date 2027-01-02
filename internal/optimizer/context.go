@@ -79,6 +79,8 @@ type HPAContext struct {
 	// TargetCPUUtilization is the target average utilization in percent.
 	TargetCPUUtilization int32 `json:"targetCpuUtilization"`
 	CurrentReplicas      int32 `json:"currentReplicas"`
+	// From the active Kubernetes controller only. Zero is a valid reading.
+	ReportedCPUUtilization *int32 `json:"-"`
 	// ContainerMetric is true when the HPA targets this container's
 	// utilization (ContainerResource) rather than the whole pod's.
 	ContainerMetric bool `json:"containerMetric,omitempty"`

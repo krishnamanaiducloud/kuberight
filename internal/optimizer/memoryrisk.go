@@ -140,6 +140,12 @@ func assessMemoryRisk(input Input, trend TrendSummary, dataSufficient bool) Memo
 		risk.LimitStatus = "no_limit_configured"
 		risk.ContradictoryEvidence = append(risk.ContradictoryEvidence, "no positive memory limit is configured, so time-to-limit is undefined")
 		return risk
+	// A confirmed kill is direct evidence even before the trend is usable.
+	case input.ObservedOOMKills > 0:
+		risk.LimitStatus = "oom_observed"
+		risk.LimitSeverity = "high"
+		risk.LimitConfidence = "medium"
+		return risk
 	case !usable:
 		risk.LimitStatus = "insufficient_data"
 		return risk
@@ -148,11 +154,6 @@ func assessMemoryRisk(input Input, trend TrendSummary, dataSufficient bool) Memo
 		risk.LimitSeverity = "critical"
 		risk.LimitConfidence = "high"
 		risk.SupportingEvidence = append(risk.SupportingEvidence, "latest working-set sample is at or above the configured memory limit")
-		return risk
-	case input.ObservedOOMKills > 0:
-		risk.LimitStatus = "oom_observed"
-		risk.LimitSeverity = "high"
-		risk.LimitConfidence = "medium"
 		return risk
 	case !trend.Significant || trend.SlopePerDay <= 0:
 		risk.LimitStatus = "no_significant_growth"

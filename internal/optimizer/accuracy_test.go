@@ -253,3 +253,18 @@ func TestIndependentReferenceForBalancedSizing(t *testing.T) {
 		t.Fatalf("independent reference mismatch: got %dm/%dm %dMi/%dMi confidence %.2f", r.CPURequestMilli, r.CPULimitMilli, r.MemoryRequestBytes>>20, r.MemoryLimitBytes>>20, r.ConfidenceScore)
 	}
 }
+
+func TestUnmeasuredOOMAllocationBlocksApproval(t *testing.T) {
+	in := steadyInput()
+	in.ObservedOOMAvailable = true
+	in.ObservedOOMKills = 1
+	in.ObservedContainerRestarts = 1
+	r := mustRecommend(t, in)
+	if r.Assessment.Status != StatusHold || !strings.Contains(strings.Join(r.Assessment.StatusReasons, " "), "failed allocation") || r.MemoryLimitBytes < in.MemoryLimitBytes || r.Risk != "high" {
+		t.Fatalf("censored demand must not be actionable: %s %v", r.Assessment.Status, r.Assessment.StatusReasons)
+	}
+	in.DataQualityIssues = []string{"partial history"}
+	if r := mustRecommend(t, in); r.Assessment.Status != StatusInsufficientData {
+		t.Fatal(r.Assessment.Status)
+	}
+}

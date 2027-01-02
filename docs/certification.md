@@ -1,3 +1,7 @@
+# 0.1.0-rc.20.1 local candidate
+
+The stress candidate is under local evaluation. No public certification is claimed. The KSV-0125 registry warning remains visible. Rescan the final immutable release image and verify both signatures before promotion. Installation examples target the candidate. Verify registry availability and the exact version on Artifact Hub before use.
+
 # KubeRight 0.1.0-rc.19.1 candidate
 
 January 1, 2027. Tests target Linux amd64 and Kind v1.37 on a single WSL host with two workers. The candidate is not certified for distribution by this file. Check the signed release assets and Artifact Hub separately.

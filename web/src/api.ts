@@ -464,7 +464,8 @@ export type ForecastResponse = {
   diagnostics: {
     model: string
     modelVersion: string
-    validation?: { holdout?: ForecastScore | null }
+    validation?: { holdout?: ForecastScore | null; partialSelectionFolds?: number; selectionTargets?: number }
+    dataQuality?: { observed: number; samples: number; interpolated: number; dropped: number; offGrid: number; merged: number }
     fallbackUsed: boolean
     fallbackReasons: string[]
     confidence: number

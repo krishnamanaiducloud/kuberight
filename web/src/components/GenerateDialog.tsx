@@ -1,3 +1,4 @@
+import { useRecommendationWindow } from '../recommendationWindows'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -13,14 +14,6 @@ import { ResourceTable } from './ResourceTable'
 import { BacktestTable, CpuBehaviorChips, TrendChips } from './Backtest'
 import { RecommendationEvidence } from './RecommendationEvidence'
 import { WorkloadPicker } from './WorkloadPicker'
-
-const windows = [
-  { value: '24h', label: 'Last 24 hours' },
-  { value: '72h', label: 'Last 3 days' },
-  { value: '168h', label: 'Last 7 days' },
-  { value: '336h', label: 'Last 14 days' },
-  { value: '720h', label: 'Last 30 days' },
-]
 
 const riskColor = { low: 'success', medium: 'warning', high: 'error' } as const
 
@@ -95,7 +88,7 @@ function GenerationForm({ onClose, onCreated, initialSubject }: Omit<GenerateDia
   const theme = useTheme()
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'))
   const [subject, setSubject] = useState<Subject | undefined>(initialSubject)
-  const [usageWindow, setUsageWindow] = useState('168h')
+  const { windows, usageWindow, setUsageWindow } = useRecommendationWindow()
   const [criticality, setCriticality] = useState('')
   const [profile, setProfile] = useState('balanced')
   const [policy, setPolicy] = useState<Policy>()

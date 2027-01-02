@@ -123,7 +123,7 @@ type forecastRequestBody struct {
 	Resource  string `json:"resource"`
 	Horizon   int    `json:"horizon,omitempty"`
 	Window    string `json:"window,omitempty"`
-	// Step is "5m", "15m", "1h" (the default), or "24h" for long horizons.
+	// Step is "1m", "5m", "15m", "1h" (the default), or "24h" for long horizons.
 	Step            string  `json:"step,omitempty"`
 	ConfidenceLevel float64 `json:"confidenceLevel,omitempty"`
 }
@@ -162,6 +162,8 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 	step, defaultWindow, maximumHorizon := server.config.ForecastStep, server.config.ForecastWindow, 168
 	switch request.Step {
 	case "": // Use the configured step only when the caller omitted it.
+	case "1m":
+		step, defaultWindow = time.Minute, 48*time.Hour
 	case "1h":
 		step = time.Hour
 	case "5m":
@@ -174,7 +176,7 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 		step, maximumHorizon = 24*time.Hour, 90
 		defaultWindow = time.Duration(max(48, 2*request.Horizon)) * 24 * time.Hour
 	default:
-		respondError(w, r, http.StatusBadRequest, "invalid_request", "step must be 1h or 24h, or 5m or 15m for short horizons")
+		respondError(w, r, http.StatusBadRequest, "invalid_request", "step must be 1h or 24h, or 1m, 5m or 15m for short horizons")
 		return
 	}
 	if step == 5*time.Minute {
@@ -298,6 +300,12 @@ func (server *apiServer) createForecast(w http.ResponseWriter, r *http.Request) 
 			len(series.Points), step, request.Horizon, max(minimumForecastInput, request.Horizon), evidence.MinimumSelectionSamples, request.Horizon)
 		respondJSON(w, http.StatusUnprocessableEntity, map[string]any{
 			"error": ErrorBody{Code: "insufficient_history", Message: message, RequestID: requestIDFromContext(r.Context())}, "evidence": evidence,
+		})
+		return
+	}
+	if queryWindow.End.Sub(series.Points[len(series.Points)-1].Timestamp) >= step {
+		respondJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error": ErrorBody{Code: "insufficient_history", Message: "The last completed interval has no measurement. Wait for fresh data before forecasting.", RequestID: requestIDFromContext(r.Context())}, "evidence": evidence,
 		})
 		return
 	}

@@ -1,5 +1,16 @@
 # Operations runbook
 
+## Stress validation in the local 0.1.0-rc.20.1 candidate
+
+**After an OOM kill**, treat displayed sizes as estimates. A failed allocation may exceed every sampled peak. A confirmed kill blocks approval even when coverage is otherwise sufficient. Review allocation failures and memory usage under representative load, then collect a clean window before approving a change. Incomplete data still blocks approval.
+
+Check the selected window and last sample times before using a percentile. CPU is the busiest matching replica's rate over at least two minutes. Working set uses the highest sample in the step. Short peaks can fall between scrapes. A 15-second chart and a one-minute recommendation can therefore differ. For Prometheus scraping every 15 seconds, a one-minute recommendation step keeps several observations per bucket. Short lookbacks are useful for diagnosis. Do not reduce requests until the coverage checks pass.
+
+The demand panel shows the peak share of throttled CFS periods and highlights a working set that reached 85% of the current memory limit. This is a review threshold. Only a timestamped OOM termination proves a kill on the timeline. KubeRight reports a missing series as unavailable. Jobs use their terminal conditions for health. A completed Job can have zero active pods. Job cost at continuous utilization is a scenario. Actual cost depends on duration and run frequency.
+
+For a CPU utilization HPA, compare the active controller reading with both request totals. Changing one request changes the denominator. The estimate keeps demand fixed and applies both replica bounds. It cannot predict stabilization delays, pending pods or additional metrics. Check the actual HPA and its events before a rollout. All scenarios are advisory.
+
+
 ## Container review during an upgrade
 
 Back up PostgreSQL and save the installed values and chart digest. Compare workloads before and after rollout. Retain the previous values and review the default Git write restriction. Confirm the mode banner, namespace scope, pod identities, price sources, startup samples, workload totals and server resize discovery. Test one authorized export. A missing CPU target on the HPA warrants a metrics API check. Avoid changing requests while the scaling denominator is unclear. For a database outage expect protected operations to fail closed. Restore connectivity to the same database, check readiness, session continuity and record counts, then resume reviews. Use the rollback procedure below on regression.
